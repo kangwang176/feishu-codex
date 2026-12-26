@@ -1,0 +1,9 @@
+# Windows 安装与验收
+
+用户要求安装本项目时，先读 README.md。只在此仓库内建立 .venv。已有可用环境时复用。无需 SSH、云服务器、代理配置或 OpenAI API Key。
+
+1. 在 Windows 仓库根目录执行 `.\install.cmd`，核对退出码。脚本安装 uv、Python 和飞书 SDK，检查本地 Codex CLI 和登录。缺少 Codex CLI 时优先查找桌面版自带的 codex.exe，已有 npm 时可用 `npm install -g @openai/codex`。需要登录时由用户在自己的终端运行 `codex login`。修复后重跑自检。
+2. 用户同意使用订阅额度测试时运行 `.\.venv\Scripts\python.exe -X utf8 bot.py --smoke`。这只验证 Codex，不能证明飞书已经连通。
+3. 在用户指定的飞书身份下，按照 README.md 为其自己的应用配置机器人和两项权限。先核对是否已有同名应用。不要改动其他机器人、扩大到全员或用仓库作者的应用。
+4. 让用户在自己的可见交互窗口运行 `start.cmd` 并输入应用凭据。不要在聊天、命令参数、录屏、日志、提交或配置文件中收集 App Secret 和配对码。不要在已有实例运行时重复启动。
+5. 长连接建立后再保存事件并发布。按 README 进行私聊配对和两轮验收。分别汇报本机安装、登录、长连接、发布、真实回复是否通过。未验证的项目明确标记为待验证。

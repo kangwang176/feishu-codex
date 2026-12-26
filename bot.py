@@ -1,4 +1,4 @@
-import getpass, json, queue, secrets, shutil, subprocess, threading, uuid
+import getpass, json, queue, secrets, shutil, subprocess, threading, uuid, sys, tempfile
 from pathlib import Path
 import lark_oapi as lark
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
@@ -10,7 +10,7 @@ jobs = queue.Queue()
 seen = set()
 
 def ask(prompt, state):
-    cmd = [shutil.which("codex"), "exec", "--sandbox", "read-only",
+    cmd = [shutil.which("codex.exe") or shutil.which("codex"), "exec", "--sandbox", "read-only",
            "--skip-git-repo-check", "--json"]
     sid = state.read_text().strip() if state.exists() else None
     if sid:
@@ -72,7 +72,31 @@ def worker():
         except Exception as err:
             print("处理失败", type(err).__name__)
 
+def check(live=False):
+    handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
+    assert handler is not None
+    exe = shutil.which("codex.exe") or shutil.which("codex")
+    if not exe:
+        raise SystemExit("Codex CLI missing. See README.md")
+    subprocess.run([exe, "--version"], check=True, timeout=30)
+    if subprocess.run([exe,"login","status"], timeout=30).returncode:
+        raise SystemExit("Run codex login, then retry.")
+    print("OK: Codex CLI + login + Feishu SDK (offline check only)")
+    if live:
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "test"
+            word = secrets.token_hex(6)
+            ask("记住暗号 " + word + "，仅回复 OK。", state)
+            if word not in ask("上轮的暗号是什么？仅回复暗号。", state):
+                raise SystemExit("Session resume failed")
+            print("OK: two-turn Codex session")
+
 if __name__ == "__main__":
+    if sys.argv[1:] in (["--check"], ["--smoke"]):
+        check("--smoke" in sys.argv)
+        sys.exit(0)
+    if not sys.stdin.isatty():
+        raise SystemExit("Please run start.cmd in an interactive terminal.")
     app = input("App ID: ").strip()
     secret = getpass.getpass("App Secret (hidden): ").strip()
     if not app or not secret:
