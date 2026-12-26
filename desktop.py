@@ -1,0 +1,345 @@
+"""Windows desktop entry point. Keep all Tk calls on the main thread."""
+import sys, os, threading, queue, secrets, subprocess, ctypes
+import tkinter as tk
+from tkinter import messagebox
+
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = sys.stdout
+
+import webbrowser, time, asyncio
+import bot
+import vault
+from pathlib import Path
+
+profile = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex" / "binding.dpapi"
+lock = threading.Lock()
+closing = False
+
+events = queue.Queue()
+bot.notify = events.put
+smoke = sys.argv[1:] == ["--self-test"]
+
+def dispatcher():
+    return bot.lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(bot.receive).build()
+
+def run(app, secret, owner):
+    try:
+        asyncio.set_event_loop(bot.lark.ws.client.loop)
+        exe = bot.codex_path()
+        if not exe:
+            events.put("missing")
+            return
+        result = subprocess.run([exe, "login", "status"], cwd=bot.work, timeout=30,
+                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode:
+            events.put("login")
+            return
+        bot.app, bot.pin = app, "" if owner else secrets.token_hex(8)
+        bot.client = bot.lark.Client.builder().app_id(app).app_secret(secret).build()
+        ws = bot.lark.ws.Client(app, secret, event_handler=dispatcher())
+        ws.on_reconnecting = lambda: events.put("offline")
+        ws.on_reconnected = lambda: events.put("online")
+        def bind(uid):
+            with lock:
+                if closing:
+                    raise RuntimeError()
+                profile.parent.mkdir(parents=True, exist_ok=True)
+                vault.save(profile, app, secret, uid)
+        threading.Thread(target=bot.worker, args=(owner, bind), daemon=True).start()
+        events.put("connecting")
+        ws.start()
+    except Exception:
+        events.put("error")
+
+ctypes.windll.user32.SetProcessDPIAware()
+win = tk.Tk()
+win.withdraw()
+win.title("飞书助手 · Feishu Codex")
+win.resizable(False, False)
+scale = win.winfo_fpixels("1i") / 96
+def px(n):
+    return round(n * scale)
+
+navy, blue, muted, green = "#142744", "#2256D0", "#526783", "#08785D"
+paper, pale, white = "#F2F5FB", "#E7EEFF", "#FFFFFF"
+font = "Microsoft YaHei UI"
+win.configure(bg=paper)
+paired, copied, online = False, False, False
+app_name = ""
+last_reply = "等待第一条消息"
+secret_visible = False
+
+def box(parent, bg=white, x=0, y=0):
+    return tk.Frame(parent,bg=bg,padx=px(x),pady=px(y))
+
+def text(parent, value, size=10, color=navy, bold=False, **kw):
+    return tk.Label(parent,text=value,fg=color,bg=parent["bg"],anchor="w",justify="left",
+                    font=(font,size,"bold" if bold else "normal"),**kw)
+
+def line(parent, value, size=10, color=navy, bold=False, gap=0):
+    label = text(parent,value,size,color,bold,wraplength=px(450))
+    label.pack(fill="x",pady=(px(gap),0))
+    return label
+
+def button(parent, title, callback, primary=False):
+    return tk.Button(parent,text=title,command=callback,relief="flat",bd=0,
+        cursor="hand2",bg=blue if primary else pale,fg=white if primary else blue,
+        font=(font,10,"bold"),activebackground="#153FA8",activeforeground=white,
+        padx=px(12),pady=px(8),disabledforeground="#B9C9E9")
+
+def link(parent, title, callback):
+    return tk.Button(parent,text=title,command=callback,bg=parent["bg"],fg=blue,
+                     cursor="hand2",font=(font,9),relief="flat",bd=0,
+                     activebackground=parent["bg"],activeforeground=navy)
+
+def portal():
+    webbrowser.open("https://open.feishu.cn/app")
+
+def help_user():
+    messagebox.showinfo("第一次使用", "1. 在飞书开发者后台创建自建应用，添加机器人。\n\n"
+        "2. 开通「读取用户发给机器人的单聊消息」和「以应用的身份发消息」。\n\n"
+        "3. 复制「凭证与基础信息」里的两项凭据到本窗口，点击连接。\n\n"
+        "4. 在「事件与回调」保存长连接，添加「接收消息」，只向本人发布。\n\n"
+        "5. 去飞书私聊机器人，发送本机显示的配对码。")
+
+def clear_pin():
+    global copied
+    if copied:
+        try:
+            if win.clipboard_get() == bot.pin:
+                win.clipboard_clear()
+        except tk.TclError:
+            pass
+        copied = False
+
+def close():
+    clear_pin()
+    win.destroy()
+
+def reset():
+    global closing
+    if not messagebox.askyesno("解除绑定","清除本机保存的飞书凭据和绑定并退出？\n下次打开需要重新配对。Codex 对话记录会保留。"):
+        return
+    with lock:
+        try:
+            profile.unlink(missing_ok=True)
+        except OSError:
+            messagebox.showerror("无法解除绑定","请检查本机文件权限。")
+            return
+        closing = True
+    close()
+
+win.protocol("WM_DELETE_WINDOW",close)
+header = box(win,navy,22,15)
+header.pack(fill="x")
+logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
+logo.pack(side="left",padx=(0,px(10)))
+logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
+logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
+text(header,"Feishu Codex",14,white,True).pack(side="left")
+badge = text(header,"●  未连接",10,"#CAD6F4",True)
+badge.pack(side="right")
+strip = box(win,paper,22,14)
+strip.pack(fill="x")
+steps = []
+for i, name in enumerate(("连接飞书","手机配对","开始对话")):
+    if i:
+        text(strip,"  ───  ",9,"#9EB2CF").pack(side="left",expand=True)
+    label = text(strip,str(i+1)+"   "+name,10,muted,True)
+    label.pack(side="left",expand=True)
+    steps.append(label)
+card = box(win,white,24,19)
+card.pack(fill="both",expand=True,padx=px(20))
+card.grid_columnconfigure(0,minsize=px(450),weight=1)
+pages = [box(card) for _ in range(3)]
+for page in pages:
+    page.grid(row=0,column=0,sticky="nsew")
+
+def show(index):
+    pages[index].tkraise()
+    for i, label in enumerate(steps):
+        label.configure(fg=blue if i==index else green if i<index else muted)
+
+def field(parent, title, mask=False):
+    line(parent,title,10,navy,True,10)
+    outer=box(parent,"#CAD5E7",1,1)
+    outer.pack(fill="x",pady=(px(4),0))
+    inside=box(outer,"#F9FBFF",8,4)
+    inside.pack(fill="x")
+    entry=tk.Entry(inside,bd=0,relief="flat",font=("Consolas",11),bg=inside["bg"],
+                   fg=navy,show="●" if mask else "",width=28)
+    entry.pack(side="left",fill="x",expand=True,ipady=px(5))
+    if mask:
+        def toggle():
+            entry.configure(show="" if entry["show"] else "●")
+            reveal.configure(text="显示" if entry["show"] else "隐藏")
+        reveal=link(inside,"显示",toggle)
+        reveal.pack(side="right")
+    return entry
+
+setup, pair, home = pages
+line(setup,"连接你的飞书机器人",16,navy,True)
+line(setup,"在飞书开发者后台选择应用，打开「凭证与基础信息」。",10,muted,gap=4)
+link(setup,"打开飞书开发者后台 ↗",portal).pack(anchor="w")
+ident = field(setup,"应用编号   App ID")
+key = field(setup,"应用密钥   App Secret",True)
+line(setup,"首次配对后，Windows 会为当前用户加密保存凭据。",9,muted,gap=10)
+
+def connect(saved=None):
+    global paired, app_name
+    app, secret, owner = saved or (ident.get().strip(),key.get().strip(),None)
+    if not app.startswith("cli_") or not secret:
+        status.configure(text="请填写 cli_ 开头的应用编号和应用密钥。",fg="#AC3F26")
+        return
+    paired, app_name = bool(owner),app
+    key.delete(0,"end")
+    for item in (ident,key,start):
+        item.configure(state="disabled")
+    if paired:
+        show(2)
+        home_title.configure(text="正在恢复上次连接…")
+        identity.configure(text="已绑定本人  ·  应用尾号 "+app[-4:])
+    status.configure(text="正在检查这台电脑的 Codex 登录状态…",fg=blue)
+    badge.configure(text="●  连接中")
+    threading.Thread(target=run,args=(app,secret,owner),daemon=True).start()
+
+start=button(setup,"连接飞书",connect,True)
+start.pack(fill="x",pady=(px(12),0))
+key.bind("<Return>",lambda e: start.invoke())
+line(pair,"用手机完成首次配对",16,navy,True)
+line(pair,"新机器人请先在后台订阅「接收消息」并发布。",10,muted,gap=6)
+line(pair,"1   在手机飞书里搜索你创建的机器人，打开单聊。",10,navy,True,18)
+line(pair,"2   只把下面的配对码发给它。请勿发到群聊。",10,navy,True,10)
+codebox=box(pair,pale,12,12)
+codebox.pack(fill="x",pady=px(15))
+code=tk.Label(codebox,font=("Consolas",15,"bold"),bg=pale,fg=navy)
+code.pack(side="left")
+
+def copy_pin():
+    global copied
+    if not online or paired:
+        return
+    win.clipboard_clear()
+    win.clipboard_append(bot.pin)
+    copied=True
+    copy.configure(text="已复制")
+    win.after(2000,lambda:copy.configure(text="复制配对码"))
+
+copy=button(codebox,"复制配对码",copy_pin,True)
+copy.pack(side="right")
+line(pair,"3   收到「配对成功」后，这里会自动进入运行页面。",10,navy,True)
+line(pair,"以后双击打开即可，不用再发配对码。",10,muted,gap=12)
+link(pair,"打开后台检查事件与发布 ↗",portal).pack(anchor="w",pady=px(8))
+home_title=line(home,"可以开始对话了",16,navy,True)
+identity=line(home,"",10,muted,gap=4)
+info=box(home,"#EFF8F5",14,12)
+info.pack(fill="x",pady=px(15))
+line(info,"打开手机飞书，私聊你的机器人",11,green,True)
+line(info,"试着发「记住暗号青山」，等它回复后再问「暗号是什么？」",10,navy,gap=5)
+activity=line(home,last_reply,10,muted,gap=3)
+line(home,"请保持电脑联网且不休眠。关闭窗口后机器人下线。",9,muted,gap=12)
+button(home,"最小化，保持运行",win.iconify,True).pack(fill="x",pady=(px(14),0))
+status=text(win,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
+status.pack(fill="x",padx=px(23),pady=(px(10),0))
+bottom=box(win,paper,20,8)
+bottom.pack(fill="x")
+link(bottom,"使用帮助",help_user).pack(side="left")
+unbind=link(bottom,"清除凭据并解除绑定",reset)
+unbind.pack(side="right")
+
+errors={
+    "missing":"找不到 Codex。请安装 Codex CLI 后重新打开助手。",
+    "login":"请先登录 Codex，再重新打开助手。",
+    "error":"连接失败。请检查网络和应用凭据。换密钥请解除绑定后重开。",
+    "failed":"Codex 暂时无法回答，请检查登录、网络和可用额度。",
+    "reply_error":"回复发送失败，请检查机器人发消息权限和网络。",
+    "save_error":"未能保存绑定，请检查本机文件权限后重新配对。"
+}
+
+def update(event):
+    global paired, online
+    if event in errors:
+        status.configure(text=errors[event],fg="#AD402D")
+        if event in ("missing","login","error"):
+            online=False
+            badge.configure(text="●  未连接",fg="#FFC59F")
+            if not paired:
+                show(0)
+                for item in (ident,key,start):
+                    item.configure(state="normal")
+            else:
+                home_title.configure(text="未能连接，请查看下方提示")
+        return
+    if event=="connecting":
+        status.configure(text="正在连接飞书，请稍候…",fg=blue)
+    elif event=="offline":
+        online=False
+        badge.configure(text="●  正在重连",fg="#FFD197")
+        status.configure(text="网络已断开，正在自动重试。",fg="#AD402D")
+        if paired:
+            home_title.configure(text="正在恢复网络连接…")
+    elif event in ("online","paired"):
+        if event=="paired":
+            paired=True
+            clear_pin()
+            code.configure(text="")
+        else:
+            online=True
+        if not online:
+            return
+        badge.configure(text="●  已连接",fg="#86EBC6")
+        if paired:
+            show(2)
+            home_title.configure(text="可以开始对话了")
+            identity.configure(text="已绑定本人  ·  应用尾号 "+app_name[-4:])
+            status.configure(text="下次打开自动连接。仅响应已绑定账号的私聊。",fg=green)
+        else:
+            show(1)
+            code.configure(text=bot.pin)
+            status.configure(text="连接成功，等待你在飞书里发送配对码。",fg=green)
+    elif event=="busy":
+        activity.configure(text="Codex 正在回复…",fg=blue)
+    elif event=="sent":
+        activity.configure(text="上次回复   "+time.strftime("%H:%M:%S"),fg=green)
+
+def poll():
+    while not events.empty():
+        update(events.get_nowait())
+    win.after(160,poll)
+
+show(0)
+if smoke:
+    assert dispatcher() and bot.codex_path()
+    from verify_desktop import verify
+    verify()
+    bot.pin="1234567890abcdef"
+    update("online")
+    assert code["text"]==bot.pin
+    update("paired")
+    assert paired and not code["text"]
+    update("offline")
+    update("online")
+    win.update_idletasks()
+    assert win.winfo_reqwidth() < px(680) and win.winfo_reqheight() < px(760)
+    win.destroy()
+else:
+    mutex=ctypes.windll.kernel32.CreateMutexW(None,False,"Local\\FeishuCodexDesktop_v1")
+    if ctypes.windll.kernel32.GetLastError()==183:
+        messagebox.showinfo("Feishu Codex","应用已在运行，请查看任务栏。")
+    else:
+        if profile.exists():
+            try:
+                saved=vault.load(profile)
+            except Exception:
+                status.configure(text="无法读取绑定。请检查 Windows 用户，或解除绑定后重试。",fg="#AC3F26")
+                start.configure(state="disabled")
+            else:
+                connect(saved)
+                del saved
+        else:
+            ident.focus_set()
+        win.deiconify()
+        poll()
+        win.mainloop()

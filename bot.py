@@ -1,14 +1,22 @@
-import getpass, json, queue, secrets, shutil, subprocess, threading, uuid, sys, tempfile
+import getpass, json, queue, secrets, shutil, subprocess, threading, uuid, sys, tempfile, os
 from pathlib import Path
 import lark_oapi as lark
 from lark_oapi.core.log import logger as sdk_logger
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
-root = Path(__file__).resolve().parent
+root = (Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
+        if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
 work = root / "work"
-work.mkdir(exist_ok=True)
+work.mkdir(parents=True, exist_ok=True)
 jobs = queue.Queue()
 seen = set()
+notify = lambda status: None
+
+def codex_path():
+    local = Path.home() / "AppData" / "Local" / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+    return (str(local) if local.is_file() else
+            shutil.which("codex.exe") or shutil.which("codex") or
+            shutil.which("codex.cmd", path=str(Path.home() / "AppData" / "Roaming" / "npm")))
 
 def safe_log(record):
     # The SDK includes a signed WebSocket URL in its default connection log.
@@ -16,8 +24,10 @@ def safe_log(record):
     if "wss://" in message or "access_key=" in message or "ticket=" in message:
         if "disconnected" in message:
             record.msg = "Feishu disconnected"
+            notify("offline")
         elif "connected to " in message:
             record.msg = "Feishu connected"
+            notify("online")
         else:
             record.msg = "Feishu connection details hidden"
         record.args = ()
@@ -27,12 +37,13 @@ def safe_log(record):
 sdk_logger.addFilter(safe_log)
 
 def ask(prompt, state):
-    cmd = [shutil.which("codex.exe") or shutil.which("codex"), "exec", "--sandbox", "read-only",
+    cmd = [codex_path(), "exec", "--sandbox", "read-only",
            "--skip-git-repo-check", "--json"]
     sid = state.read_text().strip() if state.exists() else None
     if sid:
         cmd += ["resume", str(uuid.UUID(sid))]
     p = subprocess.run(cmd + ["-"], cwd=work, capture_output=True, timeout=240,
+                       creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
                        input=("仅做文字问答，不调用工具，不读取文件。\n" + prompt).encode())
     answer = ""
     for line in p.stdout.splitlines():
@@ -57,8 +68,11 @@ def reply(mid, text):
         req = ReplyMessageRequest.builder().message_id(mid).request_body(body).build()
         result = client.im.v1.message.reply(req)
         if not result.success():
+            notify("reply_error")
             print("飞书回复失败", result.code)
             break
+    else:
+        notify("sent")
 
 def receive(data):
     e = data.event
@@ -70,29 +84,39 @@ def receive(data):
         seen.add(m.message_id)
         jobs.put((uid, m.message_id, json.loads(m.content)["text"].strip()))
 
-def worker():
-    owner = None
+def worker(owner=None, bind=None):
     while True:
         uid, mid, text = jobs.get()
         try:
-            if owner is None and text == pin:
+            if owner is None and uid and pin and text == pin:
+                if bind is not None:
+                    try:
+                        bind(uid)
+                    except Exception:
+                        notify("save_error")
+                        continue
                 owner = uid
+                notify("paired")
                 reply(mid, "配对成功，可以开始对话。")
             elif owner == uid and text and text != pin:
                 state = root / (".session-" + uuid.uuid5(uuid.NAMESPACE_URL, app + uid).hex)
                 try:
+                    notify("busy")
                     answer = ask(text, state)
+                    notify("paired")
                 except Exception as err:
+                    notify("failed")
                     print("Codex", type(err).__name__)
                     answer = "本次无法获取回复，请在电脑上检查 Codex 登录和网络。"
                 reply(mid, answer)
         except Exception as err:
+            notify("reply_error")
             print("处理失败", type(err).__name__)
 
 def check(live=False):
     handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
     assert handler is not None
-    exe = shutil.which("codex.exe") or shutil.which("codex")
+    exe = codex_path()
     if not exe:
         raise SystemExit("Codex CLI missing. See README.md")
     subprocess.run([exe, "--version"], check=True, timeout=30)
