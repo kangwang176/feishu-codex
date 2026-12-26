@@ -1,6 +1,7 @@
 import getpass, json, queue, secrets, shutil, subprocess, threading, uuid, sys, tempfile
 from pathlib import Path
 import lark_oapi as lark
+from lark_oapi.core.log import logger as sdk_logger
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
 root = Path(__file__).resolve().parent
@@ -8,6 +9,22 @@ work = root / "work"
 work.mkdir(exist_ok=True)
 jobs = queue.Queue()
 seen = set()
+
+def safe_log(record):
+    # The SDK includes a signed WebSocket URL in its default connection log.
+    message = record.getMessage()
+    if "wss://" in message or "access_key=" in message or "ticket=" in message:
+        if "disconnected" in message:
+            record.msg = "Feishu disconnected"
+        elif "connected to " in message:
+            record.msg = "Feishu connected"
+        else:
+            record.msg = "Feishu connection details hidden"
+        record.args = ()
+        record.exc_info = record.exc_text = None
+    return True
+
+sdk_logger.addFilter(safe_log)
 
 def ask(prompt, state):
     cmd = [shutil.which("codex.exe") or shutil.which("codex"), "exec", "--sandbox", "read-only",
@@ -104,6 +121,6 @@ if __name__ == "__main__":
     client = lark.Client.builder().app_id(app).app_secret(secret).build()
     handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
     pin = secrets.token_hex(8)
-    print("请在飞书私聊机器人发送本次配对码，切勿分享", pin)
+    print("仅发给自己的飞书机器人，切勿粘贴到其他聊天或截图中。配对码", pin)
     threading.Thread(target=worker, daemon=True).start()
     lark.ws.Client(app, secret, event_handler=handler).start()
