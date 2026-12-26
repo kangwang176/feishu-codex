@@ -1,0 +1,4 @@
+.venv/
+.session-*
+work/
+__pycache__/

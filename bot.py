@@ -1,0 +1,85 @@
+import getpass, json, queue, secrets, shutil, subprocess, threading, uuid
+from pathlib import Path
+import lark_oapi as lark
+from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
+
+root = Path(__file__).resolve().parent
+work = root / "work"
+work.mkdir(exist_ok=True)
+jobs = queue.Queue()
+seen = set()
+
+def ask(prompt, state):
+    cmd = [shutil.which("codex"), "exec", "--sandbox", "read-only",
+           "--skip-git-repo-check", "--json"]
+    sid = state.read_text().strip() if state.exists() else None
+    if sid:
+        cmd += ["resume", str(uuid.UUID(sid))]
+    p = subprocess.run(cmd + ["-"], cwd=work, capture_output=True, timeout=240,
+                       input=("仅做文字问答，不调用工具，不读取文件。\n" + prompt).encode())
+    answer = ""
+    for line in p.stdout.splitlines():
+        event = json.loads(line)
+        if event["type"] == "thread.started":
+            current = str(uuid.UUID(event["thread_id"]))
+            if sid and current != sid:
+                raise ValueError("session mismatch")
+            state.write_text(current)
+        if event["type"] == "item.completed":
+            item = event["item"]
+            if item["type"] == "agent_message" and item.get("phase") in (None, "final_answer"):
+                answer = item["text"]
+    if p.returncode or not answer:
+        raise RuntimeError("Codex failed")
+    return answer
+
+def reply(mid, text):
+    for i in range(0,len(text),2400):
+        body = ReplyMessageRequestBody.builder().msg_type("text").content(
+            json.dumps({"text":text[i:i+2400]}, ensure_ascii=False)).build()
+        req = ReplyMessageRequest.builder().message_id(mid).request_body(body).build()
+        result = client.im.v1.message.reply(req)
+        if not result.success():
+            print("飞书回复失败", result.code)
+            break
+
+def receive(data):
+    e = data.event
+    m = e.message
+    if e.sender.sender_type != "user" or m.chat_type != "p2p" or m.message_type != "text":
+        return
+    uid = e.sender.sender_id.open_id
+    if uid and m.message_id not in seen:
+        seen.add(m.message_id)
+        jobs.put((uid, m.message_id, json.loads(m.content)["text"].strip()))
+
+def worker():
+    owner = None
+    while True:
+        uid, mid, text = jobs.get()
+        try:
+            if owner is None and text == pin:
+                owner = uid
+                reply(mid, "配对成功，可以开始对话。")
+            elif owner == uid and text and text != pin:
+                state = root / (".session-" + uuid.uuid5(uuid.NAMESPACE_URL, app + uid).hex)
+                try:
+                    answer = ask(text, state)
+                except Exception as err:
+                    print("Codex", type(err).__name__)
+                    answer = "本次无法获取回复，请在电脑上检查 Codex 登录和网络。"
+                reply(mid, answer)
+        except Exception as err:
+            print("处理失败", type(err).__name__)
+
+if __name__ == "__main__":
+    app = input("App ID: ").strip()
+    secret = getpass.getpass("App Secret (hidden): ").strip()
+    if not app or not secret:
+        raise SystemExit("缺少应用凭据")
+    client = lark.Client.builder().app_id(app).app_secret(secret).build()
+    handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
+    pin = secrets.token_hex(8)
+    print("请在飞书私聊机器人发送本次配对码，切勿分享", pin)
+    threading.Thread(target=worker, daemon=True).start()
+    lark.ws.Client(app, secret, event_handler=handler).start()
