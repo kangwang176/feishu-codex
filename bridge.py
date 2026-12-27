@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import json, threading, secrets, uuid, time
 import live
+from desktop_queue import DesktopQueue
 from requests.exceptions import Timeout as RequestTimeout
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
@@ -23,6 +24,8 @@ HELP = """Feishu Codex · 使用说明
 试试团队协作（复制一行发送）
 /pair 角色名 问题（指定一位自建成员起草，独立复核）
 /live team 问题（仅当 /live 显示全员已加载时使用）
+/desktop pair 角色名 问题（用已打开的 Windows 会话，按桌面权限执行，需确认）
+/desktop team 问题（全员桌面协作） · /desktop ask 问题（当前角色）
 /team 帮我设计一场 15 分钟的周会
 /team! 检查方案风险，给出修改建议
 加 ! 会在交付前请你确认方案，不会授权执行命令。
@@ -372,8 +375,13 @@ class Bridge:
             item["event"].set()
             return feedback(item.get("confirmation","已允许一次") if item["allow"] else "已拒绝",True)
 
-    def approval(self,mid,p=None,*,proposal=None):
-        if proposal is not None:
+    def approval(self,mid,p=None,*,proposal=None,desktop=None):
+        if desktop is not None:
+            title="确认交给 Windows Codex · 仅本次任务"
+            body=("将向以下原会话投递文字并把结果回传飞书。协作可能包含多轮。\n"
+                  "沿用桌面模型和权限，工具限制只靠提示词，审批须在电脑上处理。"
+                  "停止只取消后续交接，已投递的消息仍可能执行。\n\n"+desktop)
+        elif proposal is not None:
             if not proposal.strip() or len(proposal)>1500 or any(c in proposal for c in '\u202e\u202d\u2066\u2067\u2068\u2069'):
                 self.bot.reply(mid,"方案无法完整显示，已拒绝。请缩短任务后重试。")
                 return False
@@ -404,6 +412,8 @@ class Bridge:
             req=dict(key=secrets.token_urlsafe(24),event=threading.Event(),allow=False,until=time.monotonic()+120)
             if proposal is not None:
                 req["confirmation"]="已确认本次文字方案，未授权执行操作"
+            if desktop is not None:
+                req["confirmation"]="已确认本次桌面任务，操作审批仍由桌面处理。"
             req["card"]=card(title,body+"\n\n2 分钟内有效，超时自动拒绝。",req["key"],
                 [("yes","确认方案" if proposal is not None else "允许一次","primary"),("no","拒绝","danger"),("stop","停止","default")])
             self.pending=req
@@ -505,14 +515,16 @@ class Bridge:
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
-        if cmd=="/live":
+        if cmd in ("/live","/desktop"):
             parts=text.split(maxsplit=2)
             if len(parts)!=3 or parts[1] not in ("ask","team","pair"):
-                return self.bot.reply(mid,"查看共享状态发 /live，单次接续发 /live ask 问题，协作发 /live team 问题 或 /live pair 角色名 问题。")
+                return self.bot.reply(mid,f"用法 {cmd} ask 问题、{cmd} team 问题 或 {cmd} pair 角色名 问题。")
+            if cmd=="/desktop" and (len(text)>1200 or any(c in text for c in '\u202e\u202d\u2066\u2067\u2068\u2069')):
+                return self.bot.reply(mid,"桌面指令请限制在 1200 字内，且不使用双向控制符。")
             if parts[1]=="pair":
                 args=parts[2].split(maxsplit=1)
                 if len(args)!=2 or args[0] not in self.agents.members:
-                    return self.bot.reply(mid,"用法 /live pair 自建角色名 问题。")
+                    return self.bot.reply(mid,f"用法 {cmd} pair 自建角色名 问题。")
                 parts[2]=" ".join(args)
             text=" ".join(parts)
         elif cmd=="/pair":
@@ -532,7 +544,7 @@ class Bridge:
                 self.run_id=secrets.token_urlsafe(20)
                 self.stopped.clear()
                 self.phase="准备中"
-                route=text.removeprefix("/live ") if text.startswith(("/live team ","/live pair ")) else None
+                route=text.split(" ",1)[1] if cmd in ("/live","/desktop") and parts[1]!="ask" else None
                 self.flow.begin("/"+route if route else text,self.agents.members,self.agents.current)
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
@@ -602,7 +614,17 @@ class Bridge:
         if text.startswith("/live ask "):
             return self.run_live(text.removeprefix("/live ask "))
         shared=text.startswith(("/live team ","/live pair "))
-        if shared:
+        desktop=text.startswith("/desktop ")
+        if desktop:
+            text="/"+text.removeprefix("/desktop ")
+            if ensure_project()!=self.folder:
+                raise WrongProject()
+            with self.start_lock:
+                if self.server:
+                    raise live.HandoffError("本机服务仍在使用中，未投递。")
+                self.server=engine=Server(self.bot.codex_path(),self.folder)
+            dispatch=DesktopQueue(engine,self.stopped)
+        elif shared:
             text="/"+text.removeprefix("/live ")
             if ensure_project()!=self.folder:
                 raise WrongProject()
@@ -632,7 +654,12 @@ class Bridge:
                 self.offer_switch(mid,label,message,team or pair,engine.reserve_deadline)
 
         try:
-            if shared:
+            if desktop:
+                dispatch.preflight([(self.agents.roles[k],self.state(k),self.sid(k)) for k in roles])
+                roster="、".join(label for label,_ in participants)
+                if not self.approval(mid,desktop=roster+"\n"+text):
+                    return "未确认桌面任务，未投递。"
+            elif shared:
                 engine.reserve_loaded([(self.state(k),self.sid(k)) for k in roles],self.stopped)
             else:
                 engine.reserve(participants,waiting,self.stopped)
@@ -653,6 +680,8 @@ class Bridge:
                 self.phase=label+" · "+stage
                 self.flow.step(role,stage)
             progress("正在处理" if self.state(role).exists() else "正在创建会话")
+            if desktop:
+                return dispatch.ask(self.state(role),msg,schema,progress)
             if shared:
                 state=self.state(role)
                 return engine.handoff(engine.reserved[state],state,"仅做文字协作，不调用工具或读取文件。\n"+msg,
@@ -667,7 +696,7 @@ class Bridge:
             return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
                 decide,text.startswith("/team! "),self.agents.members)
         else:
-            return ask(roles[0],text)
+            return ask(roles[0],text.removeprefix("/ask ") if desktop else text)
 
     def execute(self,mid,text,settings=None,web_role=None):
         if settings is None:
@@ -700,10 +729,11 @@ class Bridge:
             row=self.flow.read()
             key=row["current"] if row else "server"
             if self.stopped.is_set() and key!="out":
-                self.flow.finish("stop","任务已停止")
+                stopped_msg=("已停止后续交接。已投递的消息可能仍会执行，请检查桌面。" if text.startswith("/desktop ") else "已停止")
+                self.flow.finish("stop",stopped_msg)
                 if web_role:
                     return
-                self.bot.reply(mid,("已切到"+self.switched_to+"，请重新发送问题。") if self.switched_to else "已停止")
+                self.bot.reply(mid,("已切到"+self.switched_to+"，请重新发送问题。") if self.switched_to else stopped_msg)
                 return
             if isinstance(err,InvalidCard):
                 reason="协作卡格式无效或过长，已停止，未自动通过。"
@@ -722,6 +752,8 @@ class Bridge:
                 reason="共享服务数据目录不符或无法核实，未发起任务。"
             elif text.startswith("/live "):
                 reason="共享接续未完成，未自动重发。请发 /live 检查，并在电脑端核对会话记录。"
+            elif text.startswith("/desktop "):
+                reason="桌面投递或回读未完成，未自动重发。请检查原会话和排队消息。"
             elif isinstance(err,FileNotFoundError):
                 reason="找不到 Codex 或工作目录，请检查项目路径。"
             elif isinstance(err,RuntimeError) and err.args and err.args[0] in (

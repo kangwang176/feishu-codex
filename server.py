@@ -11,16 +11,16 @@ from pathlib import Path
 
 WRITER_WAIT = 120
 
-def writer_status(sid, own_pid=None):
-    """Advisory Windows snapshot only. Only thread/resume decides availability."""
+def writer_processes(sid):
+    """Advisory snapshot of the processes with the writer file open."""
     if os.name!="nt":
-        return "无法检测"
+        return None
     import ctypes
     import msvcrt
     home=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
     locks=home/"thread-writer-locks"
     if not locks.is_dir():
-        return "无法检测"
+        return None
     path=locks/(str(uuid.UUID(sid))+".lock")
     try:
         with path.open("rb") as handle:
@@ -33,11 +33,18 @@ def writer_status(sid, own_pid=None):
                 ctypes.c_void_p(msvcrt.get_osfhandle(handle.fileno())),
                 ctypes.byref(ios),ctypes.byref(data),ctypes.sizeof(data),47)
             if status!=0:
-                return "无法检测"
+                return None
             holders=set(data[1:1+data[0]])-{os.getpid()}
     except FileNotFoundError:
-        return "未见占用"
+        return set()
     except (OSError,AttributeError):
+        return None
+    return holders
+
+
+def writer_status(sid, own_pid=None):
+    holders=writer_processes(sid)
+    if holders is None:
         return "无法检测"
     if own_pid in holders:
         return "本助手使用中"

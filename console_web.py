@@ -155,6 +155,10 @@ class Handler(BaseHTTPRequestHandler):
         if (not self.valid_host() or self.headers.get_all("Origin")!=["http://"+self.server.host]
             or not secrets.compare_digest(self.headers.get("Authorization","").encode(),self.server.auth)
             or self.headers.get_content_type()!="application/json" or "Transfer-Encoding" in self.headers):
+            # An unread POST body can reset the Windows socket before the 403 arrives.
+            length=self.headers.get("Content-Length","")
+            if "Transfer-Encoding" not in self.headers and length.isascii() and length.isdigit() and len(length)<=5 and int(length)<=32768:
+                self.rfile.read(int(length))
             return self.respond(403,{"error":"请从托盘重新打开控制台。"})
         try:
             size=int(self.headers.get("Content-Length","0"))

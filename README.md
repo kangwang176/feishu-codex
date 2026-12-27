@@ -1,12 +1,28 @@
 <img src="assets/feishu-codex.png" width="72" alt="Feishu Codex 纸飞机和命令提示符">
 
-# Feishu Codex 4.0 Alpha 1 · Windows 飞书助手
+# Feishu Codex 4.0 Alpha 2 · Windows 飞书助手
 
 在飞书私聊机器人，由自己的 Windows 电脑运行 Codex App Server。支持手动创建项目智能体、切换私聊、全员协作、独立复核和飞书审批。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。
 
-## 4.0 Alpha 1 本机网页控制台
+## 飞书遥控 Windows Codex 原会话（Alpha 2 实验功能）
 
-退出旧版，再打开 `dist\v4.0-alpha1\FeishuCodex.exe`。已有绑定会自动复用。首次配对和解除绑定仍在 Windows 助手窗口完成，凭据由 DPAPI 保存。首次配对完成后点「网页控制台」。已绑定时，启动后直接打开浏览器，后台保留一个托盘图标。
+Windows Codex 已打开角色、空闲却仍持有写锁时，可让它自己执行消息。请先在 Windows Codex 中打开需要的固定会话，确认没有正在运行或排队的任务。由绑定本人在飞书私聊发送并确认一次。以下命令按需选择。
+
+| 指令 | 执行路径 |
+|---|---|
+| `/desktop ask 心算 47×53` | 飞书当前私聊角色的桌面会话 |
+| `/desktop pair 研究员 请验算 47×53，并给出计算依据` | 研究员起草、独立复核、研究员确认或修订 |
+| `/desktop team 请设计一份只读数据质量检查清单` | 主会话分工、原成员顺序交接、主会话汇总、独立复核与定稿 |
+
+**权限与停止**　仅用于你信任的文字任务。队列采用桌面会话现有的模型、工具和权限。助手提示模型只做文字分析，无法强制只读，也不会代点桌面审批。飞书首次确认涵盖该任务的多轮投递，结果会返回飞书。不要发送敏感资料，执行期间不要同时在桌面追加消息。拒绝或确认超时不投递。用 `/status`、`/cards`、`/topology` 查看进度。`/stop` 停止后续交接并尝试撤回自己尚未执行的消息，无法强停已由桌面领取的轮次。遇到断线、超时或退出请先查看桌面队列，消息可能仍会执行，不要盲目重发。
+
+**工作机制**　单独启动的本机 App Server 只通过公开协议核对原项目、固定绑定、持有进程和队列，用 `thread/queue/add` 发送并按 `clientUserMessageId` 配对 `thread/turns/list` 中的用户消息和最终答案。不恢复会话、不创建分支、不转移写锁、不自动重放。预检仅识别同一 Windows 商店版 Codex 进程持有的原会话，进程状态是瞬时快照，无法保证后续一直由该进程接收。等待领取约 90 秒，等待完成约 20 分钟。多轮协作依赖桌面模型按要求返回 JSON，格式错误即停止。原 `/team`、`/pair`、网页任务和 `/live` 均不自动改用此模式。
+
+参考 [OpenAI App Server 文档](https://developers.openai.com/codex/app-server/)、[队列处理实现](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/thread_queue_processor.rs)、[跨进程队列监听](https://github.com/openai/codex/blob/main/codex-rs/ext/queue/src/service.rs) 和 [社区验证记录](https://github.com/openai/codex/issues/61773#issuecomment-7247316971)。
+
+## 4.0 Alpha 2 本机网页控制台
+
+退出旧版，再打开 `dist\v4.0-alpha2\FeishuCodex.exe`。已有绑定会自动复用。首次配对和解除绑定仍在 Windows 助手窗口完成，凭据由 DPAPI 保存。首次配对完成后点「网页控制台」。已绑定时，启动后直接打开浏览器，后台保留一个托盘图标。
 
 - **工作台** 可进行单人对话、指定复核和全员协作。使用原角色与 Codex 额度，和飞书共用一个任务名额。网页不会修改飞书当前私聊对象。结果只回到网页，最近一次网页答复仅保留在进程内存中，原会话仍会记录任务。
 - **智能体与聊天记录** 显示角色、职责、模型、绑定及写锁快照。点「查看记录」只读最近 40 条消息，最新在前，不加载写入会话。新增、归档、模型设置仍从绑定人的飞书指令发起。
@@ -211,7 +227,7 @@ Windows Codex 显示空闲只说明当前没有生成。已加载的会话可能
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
-在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v4.0-alpha1\FeishuCodex.exe`。运行 `.\dist\v4.0-alpha1\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
+在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v4.0-alpha2\FeishuCodex.exe`。运行 `.\dist\v4.0-alpha2\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
 
 脚本会查找 uv，缺失时尝试用 WinGet 安装。随后建立独立 Python 3.12 环境，安装飞书 SDK，检查 Codex 版本、登录和 SDK。看到 `OK: Codex CLI + login + Feishu SDK` 即通过。若没有 WinGet，可先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，重开终端后重试。
 
