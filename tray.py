@@ -63,6 +63,25 @@ def restore_existing(name=CLASS):
     return bool(hwnd and post(hwnd, RESTORE, 0, 0))
 
 
+send_message = api(USER.SendMessageW, c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+get_parent = api(USER.GetParent, w.HWND, w.HWND)
+
+
+def window_icons(root):
+    # Tk wraps the client area in a native top-level window. Give Explorer
+    # a dedicated large icon instead of letting it upscale the caption icon.
+    root.update_idletasks()
+    hwnd = get_parent(root.winfo_id())
+    icons = []
+    if hwnd:
+        for kind, size in ((0, USER.GetSystemMetrics(49) or 16), (1, 64)):
+            handle = load_image(None, str(ICON), 1, size, size, 0x10)
+            if handle:
+                send_message(hwnd, 0x80, kind, handle)  # WM_SETICON
+                icons.append(handle)
+    return icons
+
+
 def tray_icon():
     size = USER.GetSystemMetrics(49) or 16  # SM_CXSMICON at the current DPI
     return load_image(None, str(ICON), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE

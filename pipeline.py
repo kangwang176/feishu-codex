@@ -9,7 +9,7 @@ NODES = {
     "in": ("飞书私聊", "核对绑定身份，接收单聊文字并识别任务类型。"),
     "server": ("本机服务", "校验回复权限，在选定目录启动或复用 Codex App Server。"),
     "main": ("主会话", "接收原问题，生成答案。双会话模式下将初稿交给复核会话。"),
-    "review": ("独立复核", "向主会话回传通过、修改或决策卡。修订稿最多再复核一次。"),
+    "review": ("独立复核", "向起草人回传通过、修改或决策卡。修订稿最多再复核一次。"),
     "gate": ("飞书审批", "仅允许绑定人作出一次决定。超过 120 秒未响应将拒绝。拒绝单项操作后任务可能继续。"),
     "out": ("结果回传", "通过飞书回复原消息。长回复分段发送，全部发送成功才标记完成。"),
 }
@@ -37,7 +37,10 @@ class Pipeline:
             else:
                 mode = "双会话" if text.startswith(("/team ","/team! ")) else "单会话"
                 route += ["server"]
-                if mode == "双会话":
+                if text.startswith("/pair "):
+                    mode="指定复核"
+                    route += [text.split(" ",2)[1],"review"]
+                elif mode == "双会话":
                     route += ["main",*members,"review"]
                     if members:
                         mode="多人协作"

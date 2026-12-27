@@ -71,7 +71,8 @@ ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
 win.iconbitmap(default=str(tray.ICON))
-win.title("飞书助手 · Feishu Codex 3.1 RC4")
+window_icons = tray.window_icons(win)
+win.title("飞书助手 · Feishu Codex 3.1 RC5")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -183,6 +184,8 @@ def close():
         if server:
             server.close()
     win.destroy()
+    for handle in window_icons:
+        tray.destroy_icon(handle)
 
 def exit_app():
     if bot.bridge and (bot.bridge.run_id or bot.bridge.managing):
@@ -213,7 +216,7 @@ with Image.open(tray.ICON.with_suffix(".png")) as artwork:
     logo_image=ImageTk.PhotoImage(artwork.resize((px(38),px(38)),Image.Resampling.LANCZOS))
 logo = tk.Label(header,image=logo_image,bd=0,highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
-text(header,"Feishu Codex  3.1 RC4",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC5",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -461,7 +464,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC4")
+    win.title("飞书助手 · Feishu Codex 3.1 RC5")
     win.focus_set()
 
 def show_flow():
@@ -492,7 +495,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC4")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC5")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -664,6 +667,9 @@ if smoke:
     bot.bridge=Mock(run_id="test",managing=False)
     win.deiconify()
     win.update_idletasks()
+    assert len(window_icons)==2
+    for kind,handle in enumerate(window_icons):
+        assert tray.send_message(tray.get_parent(win.winfo_id()),0x7F,kind,0)==handle
     install_tray()
     if notification:
         assert notification.data.icon, "Failed to load the tray icon"

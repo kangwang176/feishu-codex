@@ -1,6 +1,6 @@
 <img src="assets/feishu-codex.png" width="72" alt="Feishu Codex 纸飞机和命令提示符">
 
-# Feishu Codex 3.1 RC4 · Windows 飞书助手
+# Feishu Codex 3.1 RC5 · Windows 飞书助手
 
 在飞书私聊机器人，由自己的 Windows 电脑运行 Codex App Server。支持手动创建项目智能体、切换私聊、全员协作、独立复核和飞书审批。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。
 
@@ -116,6 +116,7 @@
 
 | 指令 | 用法 |
 | --- | --- |
+| `/pair 风控员 请验算 37×43` | 3.1 RC5 起，指定已创建的成员起草，由原独立复核会话检查并回传。只占用这两个会话，不切换私聊，不会自动从全员模式降级。拒绝本轮操作审批，方案确认仅限文字。 |
 | `/team 请验算 17×19=323` | 自建成员先按顺序交接，主会话汇总初稿，复核会话回传意见，主会话确认或修订。通过后返回答案和复核依据。 |
 | `/team! 给出一条简短的周报标题` | 要求交付前让本人确认文字方案。试用时先点「拒绝」，再发一次并点「确认方案」。 |
 | `/cards` | 查看当前或最近一次任务的卡片时间、发送方、接收方和类型。电脑端点「流水线拓扑 → 查看协作卡片」可查看所选任务的交接快照。 |
@@ -188,7 +189,7 @@
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
-在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v3.1-rc4\FeishuCodex.exe`。运行 `.\dist\v3.1-rc4\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
+在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v3.1-rc5\FeishuCodex.exe`。运行 `.\dist\v3.1-rc5\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
 
 脚本会查找 uv，缺失时尝试用 WinGet 安装。随后建立独立 Python 3.12 环境，安装飞书 SDK，检查 Codex 版本、登录和 SDK。看到 `OK: Codex CLI + login + Feishu SDK` 即通过。若没有 WinGet，可先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，重开终端后重试。
 

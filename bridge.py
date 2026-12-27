@@ -21,6 +21,7 @@ HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
 
 试试团队协作（复制一行发送）
+/pair 角色名 问题（指定一位自建成员起草，独立复核）
 /team 帮我设计一场 15 分钟的周会
 /team! 检查方案风险，给出修改建议
 加 ! 会在交付前请你确认方案，不会授权执行命令。
@@ -507,6 +508,11 @@ class Bridge:
             if len(parts)!=3 or parts[1]!="ask":
                 return self.bot.reply(mid,"查看共享状态发 /live，单次接续发 /live ask 问题。")
             text="/live ask "+parts[2]
+        elif cmd=="/pair":
+            parts=text.split(maxsplit=2)
+            if len(parts)!=3 or parts[1] not in self.agents.members:
+                return self.bot.reply(mid,"用法 /pair 自建角色名 问题。发 /agents 查看成员。")
+            text=" ".join(parts)
         elif cmd in ("/team","/team!") and len(text.split(maxsplit=1))==2:
             text=" ".join(text.split(maxsplit=1))
         elif cmd in ("/team","/team!"):
@@ -552,7 +558,14 @@ class Bridge:
             return self.run_live(text.removeprefix("/live ask "))
         engine=self.engine()
         team=text.startswith(("/team ","/team! "))
-        roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
+        pair=text.startswith("/pair ")
+        if pair:
+            _,author,question=text.split(" ",2)
+            if author not in self.agents.members or not self.state("review").exists():
+                raise MissingRecord()
+            roles=[author,"review"]
+        else:
+            roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
         participants=[(self.agents.roles[k],self.state(k)) for k in roles]
         notified=set()
 
@@ -561,7 +574,7 @@ class Bridge:
             self.flow.step("server",self.phase,"busy")
             if label not in notified:
                 notified.add(label)
-                self.offer_switch(mid,label,message,team,engine.reserve_deadline)
+                self.offer_switch(mid,label,message,team or pair,engine.reserve_deadline)
 
         try:
             engine.reserve(participants,waiting,self.stopped)
@@ -582,8 +595,11 @@ class Bridge:
                 self.phase=label+" · "+stage
                 self.flow.step(role,stage)
             progress("正在处理" if self.state(role).exists() else "正在创建会话")
-            authorize=(lambda p:False) if schema else (lambda p:self.approval(mid,p))
+            authorize=(lambda p:False) if schema or pair else (lambda p:self.approval(mid,p))
             return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
+        if pair:
+            return collaborate(question,ask,self.flow,self.stopped,
+                lambda proposal:self.approval(mid,proposal=proposal),author=author)
         if team:
             return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
                 lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "),self.agents.members)

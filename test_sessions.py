@@ -48,6 +48,26 @@ class SessionTests(TestCase):
         self.assertFalse(self.bridge.run_id)
         return self.bridge.flow.read()
 
+    def test_pair_reserves_only_named_author_and_reviewer(self):
+        b=self.bridge
+        sid=str(uuid.uuid4())
+        b.agents.members["风控员"]=dict(file=str(uuid.uuid4()),id=sid,duty="核验")
+        Path(str(b.prefix)+"-agent-"+b.agents.members["风控员"]["file"]).write_text(sid)
+        self.server.turn.side_effect=["1591",'{"kind":"pass","text":"正确"}','{"kind":"ack","text":"收到"}']
+        row=self.execute("/pair 风控员 验算")
+        self.assertEqual(row["route"],["in","server","风控员","review","out"])
+        self.assertEqual([c.args[0] for c in self.server.turn.call_args_list],
+                         [sid,self.review.read_text(),sid])
+        self.assertFalse(self.server.turn.call_args_list[0].args[2]({}))
+        self.assertIn("风控员 · 复核通过",b.bot.reply.call_args.args[1])
+        self.assertEqual(b.agents.current,"main")
+
+    def test_pair_rejects_unknown_or_self_review(self):
+        for text in ("/pair", "/pair 独立复核 判断", "/pair 未登记 判断"):
+            self.bridge.submit("mid",text)
+            self.assertIn("用法",self.bridge.bot.reply.call_args.args[1])
+        self.server.turn.assert_not_called()
+
     def test_late_role_busy_no_early_turns(self):
         s=self.server
         s.rpc.side_effect=[self.resume("thread/resume",threadId=self.main.read_text(),excludeTurns=True),WriterBusy()]
