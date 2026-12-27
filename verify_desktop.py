@@ -115,6 +115,37 @@ def verify():
                       (uid,"good","hello")],settings[2])
             assert calls == ["ok","hello","good"]
             bridge=bot.bridge
+            from model_menu import ModelMenu
+            from bridge import card
+            class Catalog:
+                def rpc(self,method,**params):
+                    assert method=="model/list"
+                    return {"data":[dict(model="sample",supportedReasoningEfforts=[
+                        dict(reasoningEffort=e) for e in ("low","high")])]}
+            def pick(body,n):
+                return body["elements"][1]["actions"][n]["value"]
+            menu=bridge.models
+            intro=menu.command(Catalog(),"/model",card)
+            first=pick(intro,1)
+            bridge.callback("other",first)
+            model=bridge.callback(uid,first).card.data
+            levels=bridge.callback(uid,pick(model,0)).card.data
+            choose=pick(levels,1)
+            bridge.callback(uid,choose)
+            assert menu.snapshot()=={"review":{"model":"sample","effort":"high"}}
+            menu.command(Catalog(),"/model main sample low",card)
+            frozen=menu.snapshot()
+            menu.command(Catalog(),"/effort review low",card)
+            bridge.callback(uid,choose)
+            assert frozen["review"]["effort"]=="high"
+            assert ModelMenu(menu.path).snapshot()["review"]["effort"]=="low"
+            try:
+                menu.command(Catalog(),"/effort review invalid",card)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Unknown effort accepted")
+            menu.command(Catalog(),"/effort review high",card)
             def approve(mid,data):
                 ticket=data["elements"][1]["actions"][0]["value"]
                 bridge.callback("wrong",ticket)
@@ -135,8 +166,9 @@ def verify():
             assert not bridge.approval("mock",{"method":"item/fileChange/requestApproval"})
             from types import SimpleNamespace
             class FakeServer:
-                def ask(self,msg,state,review,progress,stopped,schema):
+                def ask(self,msg,state,review,progress,stopped,schema,settings):
                     progress("思考中")
+                    assert settings["effort"]==("high" if state.name.endswith("-review") else "low")
                     if schema is None:
                         assert review({"command":"echo test"})
                         return "initial"

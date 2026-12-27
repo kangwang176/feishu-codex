@@ -7,8 +7,9 @@ from server import Server, WriterBusy, WrongProject, MissingRecord
 from project import ensure_project
 from pipeline import Pipeline, NODES
 from exchange import collaborate, InvalidCard
+from model_menu import ModelMenu
 
-HELP = "/team 问题  双向卡片协作\n/team! 问题  交付前由本人确认方案\n/cards 查看卡片交接\n/status 查看进度\n/stop 停止任务\n/card 测试审批（不执行命令）\n/help 帮助"
+HELP = "/model 分别设置主会话与复核模型、推理强度\n/team 问题  双向卡片协作\n/team! 问题  交付前由本人确认方案\n/cards 查看卡片交接\n/status 查看进度\n/stop 停止任务\n/card 测试审批（不执行命令）\n/help 帮助"
 
 
 def card(title, text, token="", actions=()):
@@ -36,6 +37,7 @@ class Bridge:
         self.lock=threading.RLock()
         self.start_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
+        self.models=ModelMenu(bot.root/(self.prefix.name+".models.json"))
         self.folder=bot.work
         self.server=None
         self.phase="空闲"
@@ -70,7 +72,7 @@ class Bridge:
     def control(self,mid):
         with self.lock:
             run=self.run_id
-            info=f"项目：{self.folder.name}\n{self.phase}\n\n{self.flow.summary()}\n\n发送 /status 刷新，/help 查看指令。"
+            info=f"项目：{self.folder.name}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
     def stop(self):
@@ -95,6 +97,16 @@ class Bridge:
     def callback(self,uid,val):
         if uid!=self.uid or not uid:
             return feedback("仅限已绑定用户")
+        if "menu" in val:
+            try:
+                result=self.models.click(val,card)
+            except ValueError as err:
+                return feedback(str(err))
+            except OSError:
+                return feedback("无法保存设置，请检查本机目录权限。")
+            if isinstance(result,str):
+                return feedback(result,True)
+            return P2CardActionTriggerResponse({"card":{"type":"raw","data":result}})
         key,choice=val.get("ticket"),val.get("choice")
         with self.lock:
             if choice=="stop" and key and (key==self.run_id or
@@ -165,7 +177,22 @@ class Bridge:
                     if previous and previous["current"] in ("main","review"):
                         self.flow.step(previous["current"],"已回传审批结果")
 
+    def configure_models(self,mid,text):
+        try:
+            result=self.models.command(self.engine(),text,card)
+            if isinstance(result,str):
+                self.bot.reply(mid,result)
+            else:
+                self.send_card(mid,result)
+        except ValueError as err:
+            self.bot.reply(mid,str(err))
+        except Exception:
+            self.bot.reply(mid,"读取模型或保存配置失败，请检查 Codex 登录与本地目录权限。")
+
     def submit(self,mid,text):
+        if text and text.split(maxsplit=1)[0] in ("/model","/models","/effort"):
+            threading.Thread(target=self.configure_models,args=(mid,text),daemon=True).start()
+            return
         if text=="/help":
             return self.bot.reply(mid,HELP)
         if text=="/status":
@@ -186,9 +213,11 @@ class Bridge:
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
-        threading.Thread(target=self.execute,args=(mid,text),daemon=True).start()
+        threading.Thread(target=self.execute,args=(mid,text,self.models.snapshot()),daemon=True).start()
 
-    def execute(self,mid,text):
+    def execute(self,mid,text,settings=None):
+        if settings is None:
+            settings=self.models.snapshot()
         try:
             self.bot.notify("busy")
             if text=="/card":
@@ -206,7 +235,7 @@ class Bridge:
                         self.flow.step(role,stage)
                     progress("正在恢复会话" if self.state(role).exists() else "正在创建会话")
                     authorize=(lambda p:False) if schema else (lambda p:self.approval(mid,p))
-                    return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema)
+                    return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
                 if text.startswith(("/team ","/team! ")):
                     out=collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
                         lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "))

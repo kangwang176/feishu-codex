@@ -254,7 +254,7 @@ info=box(home,"#EFF8F5",14,12)
 info.pack(fill="x",pady=px(15))
 project_label=line(info,"feishu-codex",11,green,True)
 project_path=line(info,"",9,muted,gap=3)
-line(info,"发 /team 问题 开始卡片协作，/team! 问题 要求本人确认。发 /cards 看交接，/status 查进度，/stop 停止。",10,navy,gap=5)
+line(info,"发 /model 分别设置模型与推理强度。/team 问题 开始协作，/team! 要求本人确认。/cards 看交接，/status 查进度，/stop 停止。",10,navy,gap=5)
 def open_project():
     def launch():
         try:

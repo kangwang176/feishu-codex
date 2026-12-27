@@ -206,13 +206,13 @@ class Server:
             tmp.replace(state)
             return new
 
-    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None):
+    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None,settings=None):
         previous=state.read_text().strip() if state.exists() else None
         sid=self.acquire(state,progress,stopped)
         try:
             if stopped and stopped.is_set():
                 return "已停止"
-            answer=self.turn(sid,prompt,review,progress,stopped,output_schema)
+            answer=self.turn(sid,prompt,review,progress,stopped,output_schema,settings)
             if sid!=previous and state.name.startswith(".session-"):
                 name="独立复核" if state.name.endswith("-review") else "主会话"
                 try:
@@ -226,8 +226,10 @@ class Server:
             except (OSError,RuntimeError,queue.Empty):
                 self.close()
 
-    def turn(self,sid,prompt,review,progress,stopped,output_schema=None):
+    def turn(self,sid,prompt,review,progress,stopped,output_schema=None,settings=None):
         opts={"outputSchema":output_schema} if output_schema else {}
+        if settings:
+            opts.update(model=settings["model"],effort=settings["effort"])
         turn=self.rpc("turn/start",threadId=sid,input=[{"type":"text","text":prompt}],**opts)
         tid=turn["turn"]["id"]
         self.active=(sid,tid)
