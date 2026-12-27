@@ -68,7 +68,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex 3.0")
+win.title("飞书助手 · Feishu Codex 3.1 RC1")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -156,7 +156,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex  3.0",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC1",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -304,7 +304,8 @@ def history():
         results=queue.Queue()
         def fetch():
             try:
-                results.put(bot.bridge.engine().history(sid))
+                with bot.bridge.lookup() as reader:
+                    results.put(reader.history(sid))
             except Exception:
                 results.put([("提示","读取失败，请检查 Codex 版本或稍后重试。")])
         def draw():
@@ -349,7 +350,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.0")
+    win.title("飞书助手 · Feishu Codex 3.1 RC1")
     win.focus_set()
 
 def show_flow():
@@ -380,7 +381,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.0")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC1")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)

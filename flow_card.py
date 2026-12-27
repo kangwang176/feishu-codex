@@ -9,7 +9,7 @@ from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
 from pipeline import NODES, STATES, node_info
 from mission import graph_key, idle_states, upload
 
-THEME = dict(done="green", wait="orange", fail="red", stop="grey")
+THEME = dict(done="green", wait="orange", busy="orange", fail="red", stop="grey")
 
 
 def plain(text):
@@ -46,7 +46,7 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
         status = "正在停止" if stopping and row["end"] is None else STATES[state]
         _, _, note = row["events"][-1]
         top = f"{node_info(current)[0]} · {status}"
-        if state in ("fail","stop","wait"):
+        if state in ("fail","stop","wait","busy"):
             top += "\n"+note
     else:
         top = "等待任务 · 自动更新 20 分钟"

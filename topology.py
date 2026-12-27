@@ -6,7 +6,7 @@ from pipeline import NODES, STATES, node_info
 
 BG, PANEL, LINE, INK, MUTED = "#F0F4FA","#FFFFFF","#DCE4F0","#142744","#61738F"
 MINT, SKY, GOLD, RED = "#078366","#285BDF","#AC600D","#CA3D51"
-COLOR = dict(idle=MUTED, next=MUTED, run=SKY, wait=GOLD, done=MINT, fail=RED, stop=GOLD, skip=MUTED)
+COLOR = dict(idle=MUTED, next=MUTED, run=SKY, wait=GOLD, busy=GOLD, done=MINT, fail=RED, stop=GOLD, skip=MUTED)
 VIEWS = ("任务交付","审批链路","平台支持","实时任务")
 ROUTES = (
     (("in","server"),("server","main"),("main","review"),("review","main"),("main","out"),
@@ -319,7 +319,7 @@ class Topology:
             state=states[k]
             selected=k==focus
             l,t,r,b=x-rw,y-rh,x+rw,y+rh
-            hot=state in ("run","wait","fail","stop")
+            hot=state in ("run","wait","busy","fail","stop")
             accent=COLOR[state] if hot else SKY if selected else "#A2DBCE" if state=="done" else "#D2DEEF"
             radius=u(14)
             if hot or selected:

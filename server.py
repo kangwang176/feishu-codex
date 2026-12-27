@@ -1,11 +1,47 @@
 """Local stdio App Server. One active turn per bridge, independent durable threads."""
 import json
+import os
 import queue
 import subprocess
 import threading
 import uuid
 import time
+from math import ceil
 from pathlib import Path
+
+WRITER_WAIT = 120
+
+def writer_status(sid, own_pid=None):
+    """Advisory Windows snapshot only. Only thread/resume decides availability."""
+    if os.name!="nt":
+        return "无法检测"
+    import ctypes
+    import msvcrt
+    home=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+    locks=home/"thread-writer-locks"
+    if not locks.is_dir():
+        return "无法检测"
+    path=locks/(str(uuid.UUID(sid))+".lock")
+    try:
+        with path.open("rb") as handle:
+            # FileProcessIdsUsingFileInformation. Never create, lock or delete
+            # the file, and never send process identifiers to Feishu.
+            word=ctypes.c_size_t
+            ios=(word*2)()
+            data=(word*64)()
+            status=ctypes.windll.ntdll.NtQueryInformationFile(
+                ctypes.c_void_p(msvcrt.get_osfhandle(handle.fileno())),
+                ctypes.byref(ios),ctypes.byref(data),ctypes.sizeof(data),47)
+            if status!=0:
+                return "无法检测"
+            holders=set(data[1:1+data[0]])-{os.getpid()}
+    except FileNotFoundError:
+        return "未见占用"
+    except (OSError,AttributeError):
+        return "无法检测"
+    if own_pid in holders:
+        return "本助手使用中"
+    return "其他进程占用" if holders else "未见占用"
 
 
 class WriterBusy(RuntimeError):
@@ -25,13 +61,14 @@ class Server:
         self.seq = 0
         self.events = queue.Queue()
         self.active = None
+        self.reserved = {}
         self.folder = Path(folder).resolve()
         self.proc = subprocess.Popen([executable, "app-server","-c","features.multi_agent=false"], cwd=self.folder,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self.read, daemon=True).start()
         try:
-            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"3.0.0"},
+            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"3.1.0"},
                      capabilities={"experimentalApi":True})
             self.write({"method":"initialized","params":{}})
             self.project_id=None
@@ -154,7 +191,29 @@ class Server:
                 self.close()
                 raise WrongProject()
 
-    def acquire(self,state,progress,stopped=None,*,manual=False):
+    def reserve(self, roles, progress, stopped):
+        """Resume existing participants before spending a turn. The caller owns
+        this private stdio server until the task ends, including partial failures.
+        Only first-use base roles may be initialized lazily by ask().
+        """
+        deadline=time.monotonic()+WRITER_WAIT
+        for label,state in roles:
+            if stopped.is_set():
+                raise InterruptedError()
+            if not state.exists():
+                if "-agent-" in state.name or state.with_name(state.name+".bound").exists():
+                    raise MissingRecord()
+                continue
+            try:
+                sid=self.acquire(state,lambda msg:progress(label,msg),stopped,
+                                 deadline=deadline,existing=True)
+            except WriterBusy as err:
+                raise WriterBusy(label) from err
+            if sid in self.reserved.values():
+                raise MissingRecord()
+            self.reserved[state]=sid
+
+    def acquire(self,state,progress,stopped=None,*,manual=False,deadline=None,existing=False):
         stop=stopped if stopped is not None else threading.Event()
         if stop.is_set():
             raise InterruptedError()
@@ -167,7 +226,8 @@ class Server:
                 sid=str(uuid.UUID(state.read_text().strip()))
             except ValueError as err:
                 raise MissingRecord() from err
-            deadline=time.monotonic()+30
+            if deadline is None:
+                deadline=time.monotonic()+WRITER_WAIT
             while True:
                 if stop.is_set():
                     raise InterruptedError()
@@ -177,17 +237,19 @@ class Server:
                     remaining=deadline-time.monotonic()
                     if remaining<=0:
                         raise
-                    progress("固定会话被占用，等待释放（最多 30 秒）")
-                    if stop.wait(min(2,remaining)):
+                    progress(f"会话被占用，自动重试中，剩余 {ceil(remaining)} 秒。可发 /stop 取消。")
+                    if stop.wait(min(2 if remaining>WRITER_WAIT-10 else 5,remaining)):
                         raise InterruptedError()
                     continue
                 if res["thread"]["id"]!=sid:
                     raise RuntimeError("Wrong thread")
+                if existing and res["thread"].get("projectId")!=self.project_id:
+                    raise WrongProject()
                 self.check_folder(res)
                 if state.name.startswith(".session-") and not state.with_name(state.name+".bound").exists():
                     state.with_name(state.name+".bound").touch()
                 return sid
-        if not manual and ("-agent-" in state.name or state.with_name(state.name+".bound").exists()):
+        if existing or (not manual and ("-agent-" in state.name or state.with_name(state.name+".bound").exists())):
             raise MissingRecord()
         # Serialize first use across the desktop and script entry points.
         # Keep the ID on disk before any turn can run.
@@ -214,6 +276,12 @@ class Server:
 
     def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None,settings=None):
         previous=state.read_text().strip() if state.exists() else None
+        if state in self.reserved:
+            if previous!=self.reserved[state]:
+                raise MissingRecord()
+            if stopped and stopped.is_set():
+                raise InterruptedError()
+            return self.turn(previous,prompt,review,progress,stopped,output_schema,settings)
         sid=self.acquire(state,progress,stopped)
         try:
             if stopped and stopped.is_set():

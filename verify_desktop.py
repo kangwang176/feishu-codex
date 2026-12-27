@@ -58,7 +58,7 @@ def verify():
             for call in server.rpc.call_args_list:
                 assert call.args==("thread/resume",) and call.kwargs["threadId"]==old_id
             server.rpc=Mock(side_effect=WriterBusy())
-            with patch("server.time.monotonic",side_effect=[0,31]):
+            with patch("server.time.monotonic",side_effect=[0,121]):
                 try:
                     server.acquire(state,lambda _:None)
                 except WriterBusy:
@@ -166,6 +166,7 @@ def verify():
             assert not bridge.approval("mock",{"method":"item/fileChange/requestApproval"})
             from types import SimpleNamespace
             class FakeServer:
+                def reserve(self,*args): pass
                 def ask(self,msg,state,review,progress,stopped,schema,settings):
                     progress("思考中")
                     assert settings["effort"]==("high" if state.name.endswith("-review") else "low")
@@ -189,13 +190,13 @@ def verify():
             assert set(row["states"].values())=={"done"}
             assert "echo test" not in str(row) and "initial" not in str(row)
             bridge.flow.begin("test")
-            bridge.engine=lambda:SimpleNamespace(ask=lambda *args: "ok")
+            bridge.engine=lambda:SimpleNamespace(reserve=lambda *args:None,ask=lambda *args: "ok")
             bot.reply=lambda *args:False
             bridge.execute("mock","test")
             assert bridge.flow.read()["states"]["out"]=="fail"
             assert bridge.flow.read()["states"]["review"]=="idle"
             bridge.flow.begin("/team test")
-            bridge.engine=lambda:SimpleNamespace(ask=lambda *args: 1/0)
+            bridge.engine=lambda:SimpleNamespace(reserve=lambda *args:None,ask=lambda *args: 1/0)
             bridge.execute("mock","/team test")
             assert bridge.flow.read()["states"]["main"]=="fail"
             assert bridge.flow.read()["states"]["review"]=="skip"

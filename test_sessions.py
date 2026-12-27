@@ -1,0 +1,132 @@
+"""Lifecycle tests use local fixtures only. Never start Codex or send messages."""
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from bridge import Bridge
+from server import MissingRecord, Server, WriterBusy, WrongProject
+
+
+class SessionTests(TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root=Path(folder.name).resolve()
+        self.bridge=b=Bridge(Mock(root=root,work=root,app="test"),"user")
+        self.server=s=Server.__new__(Server)
+        s.folder=root
+        s.project_id="project"
+        s.reserved={}
+        s.active=None
+        s.proc=Mock(pid=123)
+        s.proc.poll.return_value=None
+        s.close=Mock()
+        s.turn=Mock(return_value="answer")
+        b.server=s
+        b.engine=lambda:s
+        b.run_id="task1"
+        self.main,self.review=b.state(),b.state("review")
+        for state in (self.main,self.review):
+            state.write_text(str(uuid.uuid4()))
+        s.rpc=Mock(side_effect=self.resume)
+
+    def resume(self,method,**params):
+        self.assertEqual(method,"thread/resume")
+        self.assertTrue(params["excludeTurns"])
+        return {"thread":{"id":params["threadId"],"cwd":str(self.server.folder),"projectId":"project"}}
+
+    def execute(self,text):
+        self.bridge.flow.begin(text,self.bridge.agents.members,self.bridge.agents.current)
+        self.bridge.execute("mid",text)
+        self.server.close.assert_called_once()
+        self.assertIsNone(self.bridge.server)
+        self.assertFalse(self.bridge.run_id)
+        return self.bridge.flow.read()
+
+    def test_late_role_busy_no_early_turns(self):
+        s=self.server
+        s.rpc.side_effect=[self.resume("thread/resume",threadId=self.main.read_text(),excludeTurns=True),WriterBusy()]
+        with patch("server.WRITER_WAIT",0):
+            row=self.execute("/team demo")
+        self.assertEqual(row["states"]["server"],"fail")
+        self.assertEqual(row["states"]["main"],"skip")
+        self.assertIn("独立复核仍被占用",row["events"][-1][2])
+        s.turn.assert_not_called()
+        self.assertEqual(s.rpc.call_count,2)
+
+    def test_stop_during_reservation(self):
+        b=self.bridge
+        self.server.rpc.side_effect=WriterBusy()
+        def stop(delay):
+            snapshot=b.topology.snapshot()
+            self.assertIn("主会话 · 会话被占用",str(snapshot))
+            self.assertEqual(snapshot["header"]["template"],"orange")
+            return b.stop()
+        with patch.object(b.stopped,"wait",side_effect=stop):
+            row=self.execute("/team! demo")
+        self.assertEqual(row["states"]["server"],"stop")
+        self.server.turn.assert_not_called()
+
+    def test_single_role_recovers_and_reuses_same_binding(self):
+        self.bridge.agents.current="review"
+        sid=self.review.read_text()
+        s=self.server
+        s.rpc.side_effect=[WriterBusy(),self.resume("thread/resume",threadId=sid,excludeTurns=True)]
+        with patch.object(self.bridge.stopped,"wait",return_value=False):
+            row=self.execute("demo")
+        self.assertEqual(row["states"]["out"],"done")
+        self.assertEqual([c.kwargs["threadId"] for c in s.rpc.call_args_list],[sid,sid])
+        self.assertEqual(s.turn.call_args.args[0],sid)
+        self.assertEqual(self.review.read_text(),sid)
+
+    def test_team_reuses_reserved_roles_across_handoffs(self):
+        self.server.turn.side_effect=["draft",'{"kind":"pass","text":"ok"}','{"kind":"ack","text":"ok"}']
+        row=self.execute("/team question")
+        self.assertEqual(row["states"]["out"],"done")
+        self.assertEqual(self.server.rpc.call_count,2)
+        self.assertEqual([c.args[0] for c in self.server.turn.call_args_list],
+                         [self.main.read_text(),self.review.read_text(),self.main.read_text()])
+
+    def test_missing_record_does_not_recreate(self):
+        self.review.unlink()
+        self.review.with_name(self.review.name+".bound").touch()
+        row=self.execute("/team demo")
+        self.assertIn("找不到固定会话",row["events"][-1][2])
+        self.server.turn.assert_not_called()
+        self.assertFalse(self.review.exists())
+
+    def test_reservation_rejects_other_project(self):
+        self.server.rpc.side_effect=None
+        self.server.rpc.return_value={"thread":{"id":self.main.read_text(),"projectId":"other"}}
+        with self.assertRaises(WrongProject):
+            self.server.reserve([("主会话",self.main)],Mock(),threading.Event())
+        self.server.rpc.assert_called_once()
+
+    def test_changed_binding_fails_closed(self):
+        self.server.reserve([("主会话",self.main)],Mock(),threading.Event())
+        self.main.write_text(str(uuid.uuid4()))
+        with self.assertRaises(MissingRecord):
+            self.server.ask("demo",self.main)
+        self.server.turn.assert_not_called()
+
+    def test_session_report_never_resumes(self):
+        b=self.bridge
+        b.send_card=Mock()
+        with patch("bridge.writer_status",side_effect=["其他进程占用","未见占用"]):
+            b.submit("msg","会话状态")
+        data=str(b.send_card.call_args.args[1])
+        self.assertIn("主会话 · 其他进程占用",data)
+        self.assertNotIn(self.main.read_text(),data)
+        self.server.rpc.assert_not_called()
+        self.assertIsNone(b.flow.read())
+
+    def test_reader_is_independent_of_active_writer(self):
+        b=self.bridge
+        with patch("bridge.ensure_project",return_value=b.folder),patch("bridge.Server") as reader:
+            with b.lookup() as instance:
+                self.assertIsNot(instance,self.server)
+            reader.return_value.close.assert_called_once()
+        self.server.close.assert_not_called()

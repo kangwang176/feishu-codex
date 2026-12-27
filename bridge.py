@@ -1,10 +1,11 @@
 """Feishu controls for an owner-bound project."""
 from pathlib import Path
+from contextlib import contextmanager
 import json, threading, secrets, uuid, time
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
                                CreatePinRequest, CreatePinRequestBody)
-from server import Server, WriterBusy, WrongProject, MissingRecord
+from server import Server, WriterBusy, WrongProject, MissingRecord, writer_status
 from project import ensure_project
 from pipeline import Pipeline, node_info
 from agents import Agents, FIXED
@@ -23,6 +24,7 @@ HELP = """Feishu Codex · 使用说明
 看进度
 /topology  横向协作图
 /status  当前任务和模型
+/sessions  检查各角色的会话占用
 /cards  查看交接记录
 /stop  停止当前任务，已完成的操作不会撤销
 
@@ -95,6 +97,25 @@ class Bridge:
                 self.server.register_project(self.sid() or self.sid("review"))
             return self.server
 
+    @contextmanager
+    def lookup(self):
+        # A history or model query must not keep any writer alive.
+        if ensure_project()!=self.folder:
+            raise WrongProject()
+        reader=Server(self.bot.codex_path(),self.folder)
+        try:
+            yield reader
+        finally:
+            reader.close()
+
+    def release_engine(self):
+        # Unsubscribe alone has an idle grace period. End only our own
+        # task's stdio server, never the desktop process or its locks.
+        with self.start_lock:
+            server,self.server=self.server,None
+        if server:
+            server.close()
+
     def send_card(self,mid,data):
         return self.send_message(mid,"interactive",data)
 
@@ -128,6 +149,23 @@ class Bridge:
             run=self.run_id
             info=f"项目：{self.folder.name}\n私聊：{self.agents.roles[self.agents.current]}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
+
+    def session_status(self):
+        server=self.server
+        pid=server.proc.pid if server and server.proc.poll() is None else None
+        rows=[]
+        for role,label in self.agents.roles.items():
+            try:
+                sid=self.sid(role)
+                if sid:
+                    status=writer_status(sid,pid)
+                else:
+                    state=self.state(role)
+                    status="绑定缺失" if state.with_name(state.name+".bound").exists() else "尚未初始化"
+            except (MissingRecord,ValueError,OSError):
+                status="绑定异常"
+            rows.append(label+" · "+status)
+        return "\n".join(rows)+"\n\n仅供参考。若有占用，请结束对应窗口的任务。查看历史可用助手的「聊天记录」。"
 
     def stop(self):
         with self.lock:
@@ -239,7 +277,8 @@ class Bridge:
 
     def configure_models(self,mid,text):
         try:
-            result=self.models.command(self.engine(),text,card)
+            with self.lookup() as reader:
+                result=self.models.command(reader,text,card)
             if isinstance(result,str):
                 self.bot.reply(mid,result)
             else:
@@ -264,8 +303,11 @@ class Bridge:
         except Exception:
             result="智能体操作未完成。请发 /agents 核对名单并检查会话占用和登录状态。"
         finally:
-            with self.lock:
-                self.managing=False
+            try:
+                self.release_engine()
+            finally:
+                with self.lock:
+                    self.managing=False
         self.bot.reply(mid,result)
 
     def submit(self,mid,text):
@@ -296,6 +338,8 @@ class Bridge:
             return self.bot.reply(mid,HELP)
         if text=="/status":
             return self.control(mid)
+        if text in ("/sessions","会话状态"):
+            return self.send_card(mid,card("会话占用",self.session_status()))
         if text=="/topology":
             return self.topology.open(mid,background=True)
         if text=="/cards":
@@ -320,6 +364,37 @@ class Bridge:
             return
         threading.Thread(target=self.execute,args=(mid,text,self.models.snapshot()),daemon=True).start()
 
+    def run_model(self,mid,text,settings):
+        engine=self.engine()
+        team=text.startswith(("/team ","/team! "))
+        roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
+        participants=[(self.agents.roles[k],self.state(k)) for k in roles]
+
+        def waiting(label,message):
+            self.phase=label+" · "+message
+            self.flow.step("server",self.phase,"busy")
+
+        engine.reserve(participants,waiting,self.stopped)
+        self.flow.step("server","会话检查完成")
+
+        def ask(role,msg,schema=None):
+            if self.stopped.is_set():
+                raise InterruptedError()
+            label=self.agents.roles[role]
+            if role in self.agents.members:
+                msg="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。禁止自动创建分支或子智能体。\n"+msg
+            def progress(stage):
+                self.phase=label+" · "+stage
+                self.flow.step(role,stage)
+            progress("正在处理" if self.state(role).exists() else "正在创建会话")
+            authorize=(lambda p:False) if schema else (lambda p:self.approval(mid,p))
+            return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
+        if team:
+            return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
+                lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "),self.agents.members)
+        else:
+            return ask(self.agents.current,text)
+
     def execute(self,mid,text,settings=None):
         if settings is None:
             settings=self.models.snapshot()
@@ -330,24 +405,10 @@ class Bridge:
             else:
                 self.flow.step("server","检查飞书回复权限和本机服务")
                 self.bot.check_reply_auth(self.bot.client)
-                engine=self.engine()
-                def ask(role,msg,schema=None):
-                    if self.stopped.is_set():
-                        raise InterruptedError()
-                    label=self.agents.roles[role]
-                    if role in self.agents.members:
-                        msg="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。禁止自动创建分支或子智能体。\n"+msg
-                    def progress(stage):
-                        self.phase=label+" · "+stage
-                        self.flow.step(role,stage)
-                    progress("正在恢复会话" if self.state(role).exists() else "正在创建会话")
-                    authorize=(lambda p:False) if schema else (lambda p:self.approval(mid,p))
-                    return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
-                if text.startswith(("/team ","/team! ")):
-                    out=collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
-                        lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "),self.agents.members)
-                else:
-                    out=ask(self.agents.current,text)
+                try:
+                    out=self.run_model(mid,text,settings)
+                finally:
+                    self.release_engine()
             if self.stopped.is_set():
                 raise InterruptedError()
             self.flow.step("out","正在发送飞书回复")
@@ -366,7 +427,8 @@ class Bridge:
             elif isinstance(err,WrongProject):
                 reason="会话目录与固定项目不符，已停止。请检查 feishu-codex 项目。"
             elif isinstance(err,WriterBusy):
-                reason="固定会话仍被占用，请先结束其他窗口中的操作后重试。未创建分支。"
+                label=err.args[0] if err.args else node_info(key)[0]
+                reason=f"{label}仍被占用。请在桌面端结束该角色的操作，释放后重新发送。未创建分支。"
             elif isinstance(err,MissingRecord):
                 reason="找不到固定会话，请检查是否被归档并恢复原会话。未创建新对话。"
             elif key=="out":
