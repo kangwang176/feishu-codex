@@ -17,13 +17,17 @@ STATES = {"idle":"未参与", "next":"待执行", "run":"进行中", "wait":"待
           "done":"已完成", "fail":"失败", "stop":"已停止", "skip":"未执行"}
 
 
+def node_info(key):
+    return NODES.get(key,(key,"手动创建的项目智能体，按分工处理任务并交接结果。"))
+
+
 class Pipeline:
     def __init__(self):
         self.lock = RLock()
         self.runs = deque(maxlen=20)
         self.seq = 0
 
-    def begin(self, text):
+    def begin(self, text, members=(), current="main"):
         with self.lock:
             self.seq += 1
             route = ["in"]
@@ -32,20 +36,24 @@ class Pipeline:
                 route += ["gate"]
             else:
                 mode = "双会话" if text.startswith(("/team ","/team! ")) else "单会话"
-                route += ["server", "main"]
+                route += ["server"]
                 if mode == "双会话":
-                    route += ["review"]
+                    route += ["main",*members,"review"]
+                    if members:
+                        mode="多人协作"
+                else:
+                    route.append(current)
             route += ["out"]
             self.runs.appendleft(dict(number=self.seq, mode=mode, clock=strftime("%H:%M:%S"),
                 start=monotonic(), end=None, current=None, route=route, events=[], edges=[],cards=[],
-                states={k: "next" if k in route else "idle" for k in NODES}))
+                states={k: "next" if k in route else "idle" for k in dict.fromkeys([*NODES,*route])}))
             self.step("in", "已接收绑定用户的消息")
 
     def handoff(self,packet):
         with self.lock:
             row=self.runs[0]
             sender=packet["sender"]
-            route=ROLE[sender]+" → "+ROLE[packet["recipient"]]
+            route=ROLE.get(sender,sender)+" → "+ROLE.get(packet["recipient"],packet["recipient"])
             label=LABEL[packet["kind"]]
             row["cards"].append((strftime("%H:%M:%S"),route,label))
             self.step(sender,"发出"+label+"卡")
@@ -100,5 +108,5 @@ class Pipeline:
         row = self.read()
         if not row:
             return "本次启动后还没有任务。"
-        labels = ["%s · %s" % (NODES[k][0], STATES[v]) for k,v in row["states"].items() if v!="idle"]
+        labels = ["%s · %s" % (node_info(k)[0], STATES[v]) for k,v in row["states"].items() if v!="idle"]
         return f'{row["mode"]}  #{row["number"]}  {row["clock"]}\n'+"\n".join(labels)+"\n\n"+row["events"][-1][2]

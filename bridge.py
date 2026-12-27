@@ -5,12 +5,13 @@ from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTr
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 from server import Server, WriterBusy, WrongProject, MissingRecord
 from project import ensure_project
-from pipeline import Pipeline, NODES
+from pipeline import Pipeline, node_info
+from agents import Agents, FIXED
 from exchange import collaborate, InvalidCard
 from model_menu import ModelMenu
 from flow_card import FlowCard
 
-HELP = "/topology 查看协作拓扑\n/model 分别设置主会话与复核模型、推理强度\n/team 问题  双向卡片协作\n/team! 问题  交付前由本人确认方案\n/cards 查看卡片交接\n/status 查看进度\n/stop 停止任务\n/card 测试审批（不执行命令）\n/help 帮助"
+HELP = "/new 名称 可选职责  创建并切换\n/agents 查看成员\n/switch 名称 切换私聊\n/archive 名称 归档自建角色\n/topology 查看协作拓扑\n/model 设置各角色模型、推理强度\n/team 问题 全员协作\n/team! 问题 交付前确认\n/cards 交接记录\n/status 查看进度\n/stop 停止任务\n/card 审批演练\n/help 帮助"
 
 
 def card(title, text, token="", actions=()):
@@ -38,7 +39,9 @@ class Bridge:
         self.lock=threading.RLock()
         self.start_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
-        self.models=ModelMenu(bot.root/(self.prefix.name+".models.json"))
+        self.agents=Agents(self.prefix)
+        self.managing=False
+        self.models=ModelMenu(bot.root/(self.prefix.name+".models.json"),self.agents.roles)
         self.folder=bot.work
         self.server=None
         self.phase="空闲"
@@ -49,6 +52,8 @@ class Bridge:
         self.topology=FlowCard(self)
 
     def state(self,role="main"):
+        if role not in FIXED:
+            return self.agents.state(role)
         return Path(str(self.prefix)+("" if role=="main" else "-review"))
 
     def sid(self,role="main"):
@@ -61,6 +66,8 @@ class Bridge:
                 raise WrongProject()
             if not self.server or self.server.proc.poll() is not None:
                 self.server=Server(self.bot.codex_path(),self.folder)
+            if not self.server.project_id:
+                self.server.register_project(self.sid() or self.sid("review"))
             return self.server
 
     def send_card(self,mid,data):
@@ -75,7 +82,7 @@ class Bridge:
     def control(self,mid):
         with self.lock:
             run=self.run_id
-            info=f"项目：{self.folder.name}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
+            info=f"项目：{self.folder.name}\n私聊：{self.agents.roles[self.agents.current]}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
     def stop(self):
@@ -183,7 +190,7 @@ class Bridge:
                 self.phase="处理中"
                 if not self.stopped.is_set():
                     self.flow.step("gate",outcome)
-                    if previous and previous["current"] in ("main","review"):
+                    if previous and previous["current"] in self.agents.roles:
                         self.flow.step(previous["current"],"已回传审批结果")
 
     def configure_models(self,mid,text):
@@ -198,7 +205,44 @@ class Bridge:
         except Exception:
             self.bot.reply(mid,"读取模型或保存配置失败，请检查 Codex 登录与本地目录权限。")
 
+    def manage(self,mid,text):
+        try:
+            before=self.agents.roles
+            try:
+                result=self.agents.manage(text,self.engine,self.stopped)
+            finally:
+                if before!=self.agents.roles:
+                    self.models.update_roles(self.agents.roles)
+        except ValueError as err:
+            result=str(err)
+        except (WrongProject,MissingRecord):
+            result="绑定记录缺失或项目不符，请检查原会话。未自动替换。"
+        except Exception:
+            result="智能体操作未完成。请发 /agents 核对名单并检查会话占用和登录状态。"
+        finally:
+            with self.lock:
+                self.managing=False
+        self.bot.reply(mid,result)
+
     def submit(self,mid,text):
+        text=text.strip()
+        if text.startswith("／"):
+            text="/"+text[1:]
+        cmd=text.split(maxsplit=1)[0] if text else ""
+        if cmd.startswith(("/new","/archive","/switch","/agents")) and cmd not in ("/new","/switch","/archive","/agents"):
+            return self.bot.reply(mid,"指令和名称之间请留空格。例如 /new 研究员 提出方案。未执行任务。")
+        if cmd=="/agents":
+            return self.send_card(mid,card("项目智能体",self.agents.describe()))
+        if cmd in ("/new","/switch","/archive"):
+            with self.lock:
+                busy=self.managing or bool(self.run_id)
+                if not busy:
+                    self.managing=True
+                    self.stopped.clear()
+            if busy:
+                return self.bot.reply(mid,"请等当前任务或成员操作结束再试。")
+            threading.Thread(target=self.manage,args=(mid,text),daemon=True).start()
+            return
         if text and text.split(maxsplit=1)[0] in ("/model","/models","/effort"):
             threading.Thread(target=self.configure_models,args=(mid,text),daemon=True).start()
             return
@@ -212,15 +256,19 @@ class Bridge:
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
-        if text in ("/team","/team!"):
+        if cmd in ("/team","/team!") and len(text.split(maxsplit=1))==2:
+            text=" ".join(text.split(maxsplit=1))
+        elif cmd in ("/team","/team!"):
             return self.bot.reply(mid,"请在 /team 后面加空格和问题。")
+        elif cmd.startswith("/"):
+            return self.bot.reply(mid,"指令未识别，请检查空格或发送 /help。未执行任务。")
         with self.lock:
-            busy=bool(self.run_id)
+            busy=self.managing or bool(self.run_id)
             if not busy:
                 self.run_id=secrets.token_urlsafe(20)
                 self.stopped.clear()
                 self.phase="准备中"
-                self.flow.begin(text)
+                self.flow.begin(text,self.agents.members,self.agents.current)
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
@@ -240,7 +288,9 @@ class Bridge:
                 def ask(role,msg,schema=None):
                     if self.stopped.is_set():
                         raise InterruptedError()
-                    label="主会话" if role=="main" else "独立复核"
+                    label=self.agents.roles[role]
+                    if role in self.agents.members:
+                        msg="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。禁止自动创建分支或子智能体。\n"+msg
                     def progress(stage):
                         self.phase=label+" · "+stage
                         self.flow.step(role,stage)
@@ -249,9 +299,9 @@ class Bridge:
                     return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
                 if text.startswith(("/team ","/team! ")):
                     out=collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
-                        lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "))
+                        lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "),self.agents.members)
                 else:
-                    out=ask("main",text)
+                    out=ask(self.agents.current,text)
             if self.stopped.is_set():
                 raise InterruptedError()
             self.flow.step("out","正在发送飞书回复")
@@ -288,7 +338,7 @@ class Bridge:
             self.bot.notify("failed")
             try:
                 if key!="out":
-                    self.bot.reply(mid,NODES[key][0]+"失败。"+reason)
+                    self.bot.reply(mid,node_info(key)[0]+"失败。"+reason)
             except Exception:
                 self.bot.notify("reply_error")
         finally:

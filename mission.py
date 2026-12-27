@@ -35,7 +35,19 @@ def render_png(key):
     states = dict(state_items) or dict.fromkeys(NODES,"idle")
     rehearsal = mode=="审批演练"
     single = mode=="单会话" and states["gate"]=="idle"
+    extra=[k for k in states if k not in NODES]
+    direct=mode=="单会话" and states["main"]=="idle"
+    if direct:
+        who=next(k for k in states if k not in NODES or k=="review" and states[k]!="idle")
+        states["main"]=states[who]
+        def remap(pair):
+            return tuple("main" if k==who else k for k in pair)
+        edges=tuple(map(remap,edges))
+        last=remap(last) if last else None
     w,h = 436, 142 if rehearsal else 236 if single else 342
+    chain=["main",*extra,"main"] if extra and not direct else []
+    if chain:
+        h+=35+((len(chain)+1)//2)*92
     img = Image.new("RGB",(w*S,h*S),"#0C1525")
     d = ImageDraw.Draw(img)
 
@@ -116,11 +128,13 @@ def render_png(key):
                 {"run":"#183F6C","fail":"#652B3F"}.get(state,"#674723"))
         box(x-rw,y-33,x+rw,y+33,12,fill,c if hot else "#24665D" if state=="done" else "#354A63",1.8 if hot else 1)
         left=x-rw+12
-        if rw>=70:
+        name=who if direct and k=="main" else k
+        title=NODES[name][0] if name in NODES else name
+        if rw>=70 and len(title)<=5:
             box(left,y-17,left+34,y+17,10,"#0C1A2D")
             icon(k,left+17,y,c)
             left+=44
-        text(left,y-10,NODES[k][0],16,WHITE,True,"lm")
+        text(left,y-10,title,15 if len(title)>4 else 16,WHITE,True,"lm")
         label=STATES[state]
         if state=="idle" and k=="gate":
             label="按需确认"
@@ -166,6 +180,20 @@ def render_png(key):
             text(x+11,322,s,12,QUIET,False,"lm")
     else:
         text(w/2,h-19,"审批演练 · 不执行命令" if rehearsal else "单会话 · 跳过独立复核",12,QUIET)
+    if chain:
+        text(22,362,"主会话分工与汇总",14,WHITE,True,"lm")
+        line([(161,362),(412,362)],DIM,1)
+        pts=[(100 if i%4 in (0,3) else 336,418+(i//2)*92) for i in range(len(chain))]
+        for i,(a,b) in enumerate(zip(chain,chain[1:])):
+            x,y=pts[i]
+            X,Y=pts[i+1]
+            if x==X:
+                arrow(a,b,x,y+34,X,Y-34)
+            else:
+                sign=1 if X>x else -1
+                arrow(a,b,x+sign*83,y,X-sign*83,Y)
+        for k,(x,y) in zip(chain,pts):
+            node(k,x,y,80)
     output=BytesIO()
     img.save(output,format="PNG")
     return output.getvalue()

@@ -11,7 +11,8 @@ USAGE="发送 /model 点选，或 /model main 模型ID 强度、/model review �
 
 
 class ModelMenu:
-    def __init__(self,path):
+    def __init__(self,path,roles=None):
+        self.roles=roles or ROLES
         self.path=path
         self.lock=RLock()
         self.selection={}
@@ -22,12 +23,22 @@ class ModelMenu:
         if path.exists():
             try:
                 data=json.loads(path.read_text(encoding="utf8"))
-                for role in ROLES:
+                for role in self.roles:
                     v=data.get(role)
                     if isinstance(v,dict) and all(isinstance(v.get(k),str) and v[k] for k in ("model","effort")):
                         self.selection[role]=dict(model=v["model"],effort=v["effort"])
             except (ValueError,OSError,AttributeError):
                 pass
+
+    def update_roles(self,roles):
+        with self.lock:
+            self.roles=roles
+            self.token=None
+            self.selection={k:v for k,v in self.selection.items() if k in roles}
+            if self.path.exists():
+                tmp=self.path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(self.selection),encoding="utf8")
+                tmp.replace(self.path)
 
     def snapshot(self):
         with self.lock:
@@ -35,13 +46,13 @@ class ModelMenu:
 
     def describe(self):
         rows=[]
-        for role,label in ROLES.items():
+        for role,label in self.roles.items():
             v=self.snapshot().get(role)
             rows.append(label+" · "+(v["model"]+" / "+v["effort"] if v else "沿用会话设置"))
         return "\n".join(rows)
 
     def _save(self,role,model,effort):
-        if role not in ROLES or model not in self.catalog or effort not in self.catalog[model]:
+        if role not in self.roles or model not in self.catalog or effort not in self.catalog[model]:
             raise ValueError("不支持该模型或强度。"+USAGE)
         data={**self.selection,role:dict(model=model,effort=effort)}
         tmp=self.path.with_suffix(".tmp")
@@ -50,7 +61,7 @@ class ModelMenu:
         self.selection=data
         self.actions.clear()
         self.token=None
-        return ROLES[role]+"已设为 "+model+" / "+effort+"，下一项任务生效。"
+        return self.roles[role]+"已设为 "+model+" / "+effort+"，下一项任务生效。"
 
     def command(self,server,text,card):
         models={}
@@ -71,7 +82,7 @@ class ModelMenu:
             self.token=None
             args=text.split()
             role=args[1] if len(args)>1 else None
-            if role and role not in ROLES:
+            if role and role not in self.roles:
                 raise ValueError(USAGE)
             if args[0]=="/effort":
                 if len(args)!=3 or role not in self.selection:
@@ -90,9 +101,9 @@ class ModelMenu:
         choices=[]
         if not role:
             title="选择要设置的会话"
-            choices=[(label,(r,None,0,None)) for r,label in ROLES.items()]
+            choices=[(label,(r,None,0,None)) for r,label in self.roles.items()]
         else:
-            title=ROLES[role]+" · "+("选择模型" if not model else model+" · 选择推理强度")
+            title=self.roles[role]+" · "+("选择模型" if not model else model+" · 选择推理强度")
             options=self.catalog[model] if model else list(self.catalog)
             for item in options[offset:offset+6]:
                 label=LEVELS.get(item,item)+" · "+item if model and item in LEVELS else item

@@ -6,7 +6,7 @@ from hashlib import sha256
 from time import monotonic, sleep
 
 from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
-from pipeline import NODES, STATES
+from pipeline import NODES, STATES, node_info
 from mission import graph_key, upload
 
 THEME = dict(done="green", wait="orange", fail="red", stop="grey")
@@ -42,7 +42,7 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
         title += f'    #{row["number"]}  ·  {row["mode"]}    {elapsed//60:02}:{elapsed%60:02}'
         status = "正在停止" if stopping and row["end"] is None else STATES[state]
         stamp, _, note = row["events"][-1]
-        top = f"{NODES[current][0]} · {status}     {stamp}\n{note}"
+        top = f"{node_info(current)[0]} · {status}     {stamp}\n{note}"
     else:
         top = "等待任务  ·  发送 /team 加问题开始协作\n本卡跟随最新任务 20 分钟"
     body = []
@@ -56,23 +56,23 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
         stamp, route, label = row["cards"][-1]
         body.append(plain(f"最近交接    {route}  ·  {label}"))
 
-    if focus in NODES:
-        lines = [NODES[focus][0]+"  ·  "+STATES[states[focus]],NODES[focus][1]]
+    if focus in states:
+        lines = [node_info(focus)[0]+"  ·  "+STATES[states[focus]],node_info(focus)[1]]
         for name, keys in (("接收自",[a for a,b in edges if b==focus]),
                            ("交给",[b for a,b in edges if a==focus])):
             if keys:
-                lines.append(name+"  "+"、".join(NODES[k][0] for k in keys))
+                lines.append(name+"  "+"、".join(node_info(k)[0] for k in keys))
         events = [t+"  "+msg for t,k,msg in row["events"] if k==focus] if row else []
         body.append(plain("\n".join(lines+events[-3:])))
     elif focus=="links":
-        lines = [NODES[a][0]+" → "+NODES[b][0] for a,b in edges]
+        lines = [node_info(a)[0]+" → "+node_info(b)[0] for a,b in edges]
         cards = [f"{t}   {route} · {label}" for t,route,label in row["cards"]] if row else []
         body.append(plain("实际连线\n"+("\n".join(lines) or "暂未交接")+
                           ("\n\n交接记录\n"+"\n".join(cards) if cards else "")))
     if focus in NODES or focus=="nodes":
-        visible = [k for k in NODES if not row or states[k]!="idle"]
+        visible = [k for k in states if not row or states[k]!="idle"]
         for i in range(0,len(visible),3):
-            body.append(buttons(*(button(NODES[k][0],k,"primary" if k==focus else "default")
+            body.append(buttons(*(button(node_info(k)[0],k,"primary" if k==focus else "default")
                                   for k in visible[i:i+3])))
     body.append({"tag":"hr"})
     if pending and active:
@@ -193,7 +193,7 @@ class FlowCard:
                 b.stop()
             elif target=="overview":
                 self.focus = ""
-            elif target in NODES or target in ("links","nodes"):
+            elif target in NODES or target in b.agents.members or target in ("links","nodes"):
                 self.focus = target if target!=self.focus else ""
             elif target=="refresh":
                 self.retry_at=0

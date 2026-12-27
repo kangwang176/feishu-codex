@@ -68,7 +68,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex 2.0")
+win.title("飞书助手 · Feishu Codex 3.0")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -156,7 +156,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex  2.0",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.0",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -256,7 +256,7 @@ info=box(home,"#EFF8F5",14,12)
 info.pack(fill="x",pady=px(15))
 project_label=line(info,"feishu-codex",11,green,True)
 project_path=line(info,"",9,muted,gap=3)
-line(info,"发 /topology 看协作拓扑，/model 设置模型与推理强度。/team 问题 开始协作，/team! 要求本人确认。/cards 看交接，/stop 停止。",10,navy,gap=5)
+line(info,"发 /new 名称 创建智能体，/agents 查看，/switch 名称 切换。/team 问题 全员协作，/team! 要求确认。/topology 查看拓扑。",10,navy,gap=5)
 def open_project():
     def launch():
         try:
@@ -269,8 +269,8 @@ def open_project():
             events.put("open_error")
     threading.Thread(target=launch,daemon=True).start()
 
-def open_thread(role="main"):
-    sid=bot.bridge.sid(role) if bot.bridge else ""
+def open_thread(role=None):
+    sid=bot.bridge.sid(bot.bridge.agents.current if role is None else role) if bot.bridge else ""
     if sid:
         try:
             os.startfile("codex://threads/"+sid)
@@ -291,7 +291,7 @@ def history():
                      height=22,width=72,padx=16,pady=10,bd=0)
     log.pack(expand=True,fill="both")
     log.tag_configure("actor",foreground=blue,font=(font,10,"bold"))
-    role=tk.StringVar(value="main")
+    role=tk.StringVar(value=bot.bridge.agents.current)
     def load():
         selected=role.get()
         sid=bot.bridge.sid(selected)
@@ -322,8 +322,15 @@ def history():
             log.see("end")
         threading.Thread(target=fetch,daemon=True).start()
         draw()
-    for name,value in [("主会话","main"),("复核会话","review")]:
-        tk.Radiobutton(bar,text=name,variable=role,value=value,command=load,bg=paper).pack(side="left")
+    from tkinter import ttk
+    labels=bot.bridge.agents.roles
+    picker=ttk.Combobox(bar,state="readonly",values=list(labels.values()),width=16)
+    picker.current(list(labels).index(role.get()))
+    picker.pack(side="left")
+    def select_role(event):
+        role.set(list(labels)[picker.current()])
+        load()
+    picker.bind("<<ComboboxSelected>>",select_role)
     link(bar,"刷新",load).pack(side="left")
     link(bar,"在 Codex 中打开",lambda:open_thread(role.get())).pack(side="right")
     load()
@@ -342,7 +349,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 2.0")
+    win.title("飞书助手 · Feishu Codex 3.0")
     win.focus_set()
 
 def show_flow():
@@ -373,7 +380,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 2.0")
+    win.title("流水线拓扑 · Feishu Codex 3.0")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -501,6 +508,10 @@ if smoke:
     panel.draw((px(690),px(420)))
     assert "主会话 → 独立复核" in panel.info.get("1.0","end")
     panel.show_cards()
+    demo.flow.begin("/team demo",["研究员","风控"])
+    demo.flow.step("研究员","模拟")
+    panel.draw((px(690),px(420)))
+    assert panel.map.find_withtag("node_研究员")
     return_home()
     show_flow()
     assert panel is monitor and panel.win.winfo_manager()

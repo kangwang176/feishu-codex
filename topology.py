@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 from time import monotonic
-from pipeline import NODES, STATES
+from pipeline import NODES, STATES, node_info
 
 BG, PANEL, LINE, INK, MUTED = "#F0F4FA","#FFFFFF","#DCE4F0","#142744","#61738F"
 MINT, SKY, GOLD, RED = "#078366","#285BDF","#AC600D","#CA3D51"
@@ -255,6 +255,26 @@ class Topology:
         if self.view in (0,1):
             edges += [(a,b) for a,b in live if a in pos and b in pos and (a,b) not in edges
                       and (self.view==0 or "gate" in (a,b))]
+        extra=[k for k in states if k not in NODES]
+        dynamic=row and (extra or row["mode"]=="单会话" and states["main"]=="idle")
+        if dynamic and self.view!=2:
+            if row["mode"]=="单会话":
+                role=row["route"][2]
+                pos={"in":(.15,.24),"server":(.5,.24),role:(.5,.72),"out":(.85,.72),"gate":(.15,.72)}
+                edges=[("in","server"),("server",role),(role,"out"),(role,"gate")]
+            else:
+                pos={"in":(.13,.16),"server":(.38,.16),"main":(.62,.16),"review":(.87,.16),
+                     "gate":(.87,.84),"out":(.62,.84)}
+                pos.update({k:(.13+i*.235,.50) for i,k in enumerate(extra)})
+                chain=["main",*extra,"main"]
+                edges=list(ROUTES[0])+list(zip(chain,chain[1:]))
+            if self.view==1:
+                pos={k:v for k,v in pos.items() if k in ("in","main","review","gate","out") or k==row["route"][2]}
+                edges=[e for e in edges if "gate" in e]
+            if self.view==3:
+                pos={k:v for k,v in pos.items() if states[k] not in ("idle","next","skip")}
+                edges=[]
+            edges=list(dict.fromkeys((a,b) for a,b in edges+live if a in pos and b in pos))
         if self.view==3 and row and row["mode"]=="审批演练":
             pos={k:v for k,v in {"in":(.155,.5),"gate":(.5,.5),"out":(.845,.5)}.items() if k in pos}
         if not pos:
@@ -267,7 +287,7 @@ class Topology:
             for y in range(u(14),h,u(22)):
                 c.create_line(x,y,x+1,y,fill="#DBE5F3")
         pts={k:(x*w,y*h) for k,(x,y) in pos.items()}
-        rw,rh=min(u(82),w*(.103 if self.view==2 else .116)),min(u(49),h*.116)
+        rw,rh=min(u(82),w*(.103 if self.view==2 or dynamic else .116)),min(u(49),h*(.105 if dynamic else .116))
         for a,b in edges:
             x,y=pts[a]
             X,Y=pts[b]
@@ -310,15 +330,15 @@ class Topology:
             rounded(c,l,t,r,b,radius,PANEL,outline=accent,width=u(2) if selected or hot else 1,tags=tag)
             compact=rw<u(74) or rh<u(42)
             margin=u(9 if compact else 14)
-            icon(c,k,l+margin+u(15),y-rh*.29,self.scale*(.82 if compact else 1),tag)
-            c.create_text(l+margin+u(36 if compact else 42),y-rh*.29,text=NODES[k][0],anchor="w",
+            icon(c,k if k in STYLE else "main",l+margin+u(15),y-rh*.29,self.scale*(.82 if compact else 1),tag)
+            c.create_text(l+margin+u(36 if compact else 42),y-rh*.29,text=node_info(k)[0] if len(node_info(k)[0])<=4 else k[:3]+"…",anchor="w",
                           fill=INK,font=self.font(13 if compact else 15,True),tags=tag)
             label="可选审批" if state=="idle" and k=="gate" and not row else "待命" if not row else STATES[state]
             color=COLOR[state]
             cy=y+rh*.48
             c.create_oval(l+margin,cy-u(3),l+margin+u(6),cy+u(3),fill=color,outline="",tags=tag)
             c.create_text(l+margin+u(12),cy,text=label,fill=color,anchor="w",font=self.font(12),tags=tag)
-            c.create_text(r-margin,cy,text=STYLE[k][2],anchor="e",fill="#8496AF",font=("Consolas",-u(12)),tags=tag)
+            c.create_text(r-margin,cy,text=STYLE.get(k,STYLE["main"])[2] if k in STYLE else "AG",anchor="e",fill="#8496AF",font=("Consolas",-u(12)),tags=tag)
             c.tag_bind(tag,"<Button-1>",lambda e,k=k:self.select(k))
             c.tag_bind(tag,"<Enter>",lambda e:c.configure(cursor="hand2"))
             c.tag_bind(tag,"<Leave>",lambda e:c.configure(cursor=""))
@@ -339,20 +359,20 @@ class Topology:
             return self.card_details(row)
         self.symbol.delete("all")
         if k:
-            icon(self.symbol,k,self.u(19),self.u(19),self.scale)
-        self.caption.configure(text=("节点详情   /   "+STYLE[k][2]) if k else "节点详情")
+            icon(self.symbol,k if k in STYLE else "main",self.u(19),self.u(19),self.scale)
+        self.caption.configure(text=("节点详情   /   "+STYLE.get(k,STYLE["main"])[2] if k in STYLE else "AG") if k else "节点详情")
         state=row["states"][k] if row and k else "idle"
         self.badge.configure(text=STATES[state] if row and k else "待命",fg=COLOR[state])
-        self.name.configure(text=NODES[k][0] if k else "等待任务")
+        self.name.configure(text=node_info(k)[0] if k else "等待任务")
         box=self.info
         box.configure(state="normal")
         box.delete("1.0","end")
         if k:
-            box.insert("end",NODES[k][1]+"\n")
+            box.insert("end",node_info(k)[1]+"\n")
             for title,items in [("接收自",[a for a,b in edges if b==k]),("交给",[b for a,b in edges if a==k])]:
                 if items:
                     box.insert("end",title+"\n","sub")
-                    box.insert("end"," · ".join(NODES[i][0] for i in items)+"\n")
+                    box.insert("end"," · ".join(node_info(i)[0] for i in items)+"\n")
             box.insert("end","最近动态\n","sub")
             events=[e for e in row["events"] if e[1]==k] if row else []
             for stamp,_,note in reversed(events[-5:]):

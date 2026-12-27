@@ -26,12 +26,12 @@ class Server:
         self.events = queue.Queue()
         self.active = None
         self.folder = Path(folder).resolve()
-        self.proc = subprocess.Popen([executable, "app-server"], cwd=self.folder,
+        self.proc = subprocess.Popen([executable, "app-server","-c","features.multi_agent=false"], cwd=self.folder,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self.read, daemon=True).start()
         try:
-            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"2.0.0"},
+            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"3.0.0"},
                      capabilities={"experimentalApi":True})
             self.write({"method":"initialized","params":{}})
             self.project_id=None
@@ -154,7 +154,7 @@ class Server:
                 self.close()
                 raise WrongProject()
 
-    def acquire(self,state,progress,stopped=None):
+    def acquire(self,state,progress,stopped=None,*,manual=False):
         stop=stopped if stopped is not None else threading.Event()
         if stop.is_set():
             raise InterruptedError()
@@ -184,7 +184,11 @@ class Server:
                 if res["thread"]["id"]!=sid:
                     raise RuntimeError("Wrong thread")
                 self.check_folder(res)
+                if state.name.startswith(".session-") and not state.with_name(state.name+".bound").exists():
+                    state.with_name(state.name+".bound").touch()
                 return sid
+        if not manual and ("-agent-" in state.name or state.with_name(state.name+".bound").exists()):
+            raise MissingRecord()
         # Serialize first use across the desktop and script entry points.
         # Keep the ID on disk before any turn can run.
         import msvcrt
@@ -204,6 +208,8 @@ class Server:
             tmp=state.with_name(state.name+".tmp")
             tmp.write_text(new,encoding="ascii")
             tmp.replace(state)
+            if state.name.startswith(".session-"):
+                state.with_name(state.name+".bound").touch()
             return new
 
     def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None,settings=None):
