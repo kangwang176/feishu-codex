@@ -73,9 +73,10 @@ def reply(mid, text):
         if not result.success():
             notify("reply_error")
             print("飞书回复失败", result.code)
-            break
+            return False
     else:
         notify("sent")
+        return True
 
 def receive(data):
     e = data.event

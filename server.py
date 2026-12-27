@@ -8,6 +8,10 @@ import time
 from pathlib import Path
 
 
+class WriterBusy(RuntimeError):
+    pass
+
+
 class Server:
     def __init__(self, executable, folder):
         self.lock = threading.RLock()
@@ -42,6 +46,8 @@ class Server:
             self.write(dict(method=method,id=rid,params=params))
             msg = waiter.get(timeout=60)
             if "error" in msg:
+                if method=="thread/resume" and "already has an active writer" in msg["error"].get("message",""):
+                    raise WriterBusy()
                 raise RuntimeError(method, msg["error"].get("code"))
             return msg["result"]
         finally:
@@ -97,21 +103,46 @@ class Server:
             if not cursor:
                 return rows
 
-    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None):
+    def acquire(self,state,progress):
         opts=dict(cwd=str(self.folder),sandbox="read-only",approvalPolicy="on-request",
                   approvalsReviewer="user")
         if state.exists():
             sid=str(uuid.UUID(state.read_text().strip()))
-            res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
-            if res["thread"]["id"]!=sid:
-                raise RuntimeError("Wrong thread")
+            try:
+                res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
+                if res["thread"]["id"]!=sid:
+                    raise RuntimeError("Wrong thread")
+                return sid
+            except WriterBusy:
+                progress("原会话被占用，正在创建保留历史的分支")
+                try:
+                    res=self.rpc("thread/fork",threadId=sid,excludeTurns=True,**opts)
+                except RuntimeError as err:
+                    raise WriterBusy() from err
+                new=str(uuid.UUID(res["thread"]["id"]))
+                if new==sid:
+                    raise WriterBusy()
+                progress("已切换到独立分支，原会话保留")
         else:
-            sid=str(uuid.UUID(self.rpc("thread/start",**opts)["thread"]["id"]))
-            tmp=state.with_suffix(state.suffix+".tmp")
-            tmp.write_text(sid)
-            tmp.replace(state)
-        if stopped and stopped.is_set():
-            return "已停止"
+            new=str(uuid.UUID(self.rpc("thread/start",**opts)["thread"]["id"]))
+        tmp=state.with_name(state.name+".tmp")
+        tmp.write_text(new,encoding="ascii")
+        tmp.replace(state)
+        return new
+
+    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None):
+        sid=self.acquire(state,progress)
+        try:
+            if stopped and stopped.is_set():
+                return "已停止"
+            return self.turn(sid,prompt,review,progress,stopped)
+        finally:
+            try:
+                self.rpc("thread/unsubscribe",threadId=sid)
+            except (OSError,RuntimeError,queue.Empty):
+                self.close()
+
+    def turn(self,sid,prompt,review,progress,stopped):
         turn=self.rpc("turn/start",threadId=sid,input=[{"type":"text","text":prompt}])
         tid=turn["turn"]["id"]
         self.active=(sid,tid)

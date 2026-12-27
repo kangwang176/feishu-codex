@@ -12,6 +12,7 @@ import webbrowser, time, asyncio
 import bot
 import vault
 from pathlib import Path
+from topology import Topology
 
 profile = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex" / "binding.dpapi"
 lock = threading.Lock()
@@ -314,6 +315,17 @@ def history():
     link(bar,"在 Codex 中打开",lambda:open_thread(role.get())).pack(side="right")
     load()
 
+monitor=None
+def show_flow():
+    global monitor
+    if not bot.bridge:
+        return
+    if monitor is None or not monitor.win.winfo_exists():
+        monitor=Topology(win,bot.bridge)
+    monitor.win.deiconify()
+    monitor.win.lift()
+
+button(home,"◈   流水线拓扑",show_flow).pack(fill="x",pady=(0,px(7)))
 controls=box(home)
 controls.pack(fill="x")
 for title,action in [("聊天记录",history),("在 Codex 中打开",open_thread),("切换项目",choose),
@@ -336,7 +348,7 @@ errors={
     "missing":"找不到 Codex。请安装 Codex CLI 后重新打开助手。",
     "login":"请先登录 Codex，再重新打开助手。",
     "error":"连接失败。请检查网络和应用凭据。换密钥请解除绑定后重开。",
-    "failed":"Codex 暂时无法回答，请检查登录、网络和可用额度。",
+    "failed":"任务未完成，打开「流水线拓扑」查看失败节点。",
     "reply_error":"回复发送失败，请检查机器人发消息权限和网络。",
     "save_error":"未能保存绑定，请检查本机文件权限后重新配对。"
 }
@@ -385,6 +397,7 @@ def update(event):
             code.configure(text=bot.pin)
             status.configure(text="连接成功，等待你在飞书里发送配对码。",fg=green)
     elif event=="busy":
+        status.configure(text="点击「流水线拓扑」查看实时进度。",fg=blue)
         activity.configure(text="Codex 正在回复…",fg=blue)
     elif event=="sent":
         activity.configure(text="上次回复   "+time.strftime("%H:%M:%S"),fg=green)
@@ -401,6 +414,21 @@ if smoke:
     assert dispatcher() and bot.codex_path()
     from verify_desktop import verify
     verify()
+    from types import SimpleNamespace
+    from pipeline import Pipeline
+    demo=SimpleNamespace(flow=Pipeline(),folder=bot.work,stopped=threading.Event())
+    panel=Topology(win,demo)
+    panel.win.withdraw()
+    demo.flow.begin("/team test")
+    for stage in ("server","main","gate","main","review","out"):
+        demo.flow.step(stage,"test")
+    demo.flow.finish("done","ok")
+    for i in range(4):
+        panel.switch(i)
+        panel.draw((px(690),px(420)))
+        assert panel.map.find_withtag("node_main")
+        panel.select("main")
+    panel.win.destroy()
     bot.pin="1234567890abcdef"
     update("online")
     assert code["text"]==bot.pin

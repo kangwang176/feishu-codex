@@ -65,6 +65,41 @@ def verify():
             bridge.send_card=reject
             assert not bridge.approval("mock")
             assert not bridge.approval("mock",{"method":"item/fileChange/requestApproval"})
+            from types import SimpleNamespace
+            class FakeServer:
+                def ask(self,msg,state,review,progress,stopped):
+                    progress("思考中")
+                    if not state.name.endswith("-review"):
+                        assert review({"command":"echo test"})
+                        return "initial"
+                    assert "initial" in msg
+                    return "checked"
+            bridge.send_card=approve
+            bridge.engine=FakeServer
+            bridge.prefix=Path(folder)/"sample"
+            bridge.flow.begin("/team test")
+            bridge.execute("mock","/team test")
+            row=bridge.flow.read()
+            assert row["edges"]==[("in","server"),("server","main"),("main","gate"),
+                                  ("gate","main"),("main","review"),("review","out")]
+            assert set(row["states"].values())=={"done"}
+            assert "echo test" not in str(row) and "initial" not in str(row)
+            bridge.flow.begin("test")
+            bridge.engine=lambda:SimpleNamespace(ask=lambda *args: "ok")
+            bot.reply=lambda *args:False
+            bridge.execute("mock","test")
+            assert bridge.flow.read()["states"]["out"]=="fail"
+            assert bridge.flow.read()["states"]["review"]=="idle"
+            bridge.flow.begin("/team test")
+            bridge.engine=lambda:SimpleNamespace(ask=lambda *args: 1/0)
+            bridge.execute("mock","/team test")
+            assert bridge.flow.read()["states"]["main"]=="fail"
+            assert bridge.flow.read()["states"]["review"]=="skip"
+            assert bridge.flow.read(1)["states"]["review"]=="done"
+            bridge.flow.begin("/card")
+            bridge.stopped.set()
+            bridge.execute("mock","/card")
+            assert bridge.flow.read()["states"]["in"]=="stop"
             path.write_bytes(path.read_bytes()[:12])
             try:
                 vault.load(path)

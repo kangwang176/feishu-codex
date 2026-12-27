@@ -1,0 +1,85 @@
+"""A bounded, in-memory trace per project. Never record prompts, commands or tokens."""
+from collections import deque
+from copy import deepcopy
+from threading import RLock
+from time import monotonic, strftime
+
+NODES = {
+    "in": ("飞书私聊", "核对绑定身份，接收单聊文字并识别任务类型。"),
+    "server": ("本机服务", "校验回复权限，在选定目录启动或复用 Codex App Server。"),
+    "main": ("主会话", "接收原问题，生成答案。双会话模式下将初稿交给复核会话。"),
+    "review": ("独立复核", "阅读原问题和初稿，独立检查并给出修正建议。"),
+    "gate": ("飞书审批", "仅允许绑定人作出一次决定。超过 120 秒未响应将拒绝。拒绝单项操作后任务可能继续。"),
+    "out": ("结果回传", "通过飞书回复原消息。长回复分段发送，全部发送成功才标记完成。"),
+}
+STATES = {"idle":"未参与", "next":"待执行", "run":"进行中", "wait":"待批准",
+          "done":"已完成", "fail":"失败", "stop":"已停止", "skip":"未执行"}
+
+
+class Pipeline:
+    def __init__(self):
+        self.lock = RLock()
+        self.runs = deque(maxlen=20)
+        self.seq = 0
+
+    def begin(self, text):
+        with self.lock:
+            self.seq += 1
+            route = ["in"]
+            if text == "/card":
+                mode = "审批演练"
+                route += ["gate"]
+            else:
+                mode = "双会话" if text.startswith("/team ") else "单会话"
+                route += ["server", "main"]
+                if mode == "双会话":
+                    route += ["review"]
+            route += ["out"]
+            self.runs.appendleft(dict(number=self.seq, mode=mode, clock=strftime("%H:%M:%S"),
+                start=monotonic(), end=None, current=None, route=route, events=[], edges=[],
+                states={k: "next" if k in route else "idle" for k in NODES}))
+            self.step("in", "已接收绑定用户的消息")
+
+    def step(self, key, message, state="run"):
+        with self.lock:
+            if not self.runs or self.runs[0]["end"] is not None:
+                return
+            row = self.runs[0]
+            old = row["current"]
+            if old and old != key:
+                row["states"][old] = "done"
+                edge = (old, key)
+                if edge not in row["edges"]:
+                    row["edges"].append(edge)
+            row["current"] = key
+            row["states"][key] = state
+            events = row["events"]
+            if not events or events[-1][1:] != (key, message):
+                events.append((strftime("%H:%M:%S"), key, message))
+                del events[:-100]
+
+    def finish(self, state, message):
+        with self.lock:
+            if not self.runs or self.runs[0]["end"] is not None:
+                return
+            row = self.runs[0]
+            self.step(row["current"], message, state)
+            row["end"] = monotonic()
+            for key, value in row["states"].items():
+                if value == "next":
+                    row["states"][key] = "skip"
+
+    def read(self, number=None):
+        with self.lock:
+            return deepcopy(next((r for r in self.runs if number in (None, r["number"])), None))
+
+    def menu(self):
+        with self.lock:
+            return [(r["number"], r["clock"], r["mode"]) for r in self.runs]
+
+    def summary(self):
+        row = self.read()
+        if not row:
+            return "本次启动后还没有任务。"
+        labels = ["%s · %s" % (NODES[k][0], STATES[v]) for k,v in row["states"].items() if v!="idle"]
+        return f'{row["mode"]}  #{row["number"]}  {row["clock"]}\n'+"\n".join(labels)+"\n\n"+row["events"][-1][2]
