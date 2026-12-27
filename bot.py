@@ -2,6 +2,8 @@ import getpass, json, queue, secrets, shutil, subprocess, threading, uuid, sys, 
 from pathlib import Path
 import lark_oapi as lark
 from lark_oapi.core.log import logger as sdk_logger
+from lark_oapi.core.token.manager import TokenManager
+from lark_oapi.core.exception import ObtainAccessTokenException
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
 root = (Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
@@ -11,6 +13,14 @@ work.mkdir(parents=True, exist_ok=True)
 jobs = queue.Queue()
 seen = set()
 notify = lambda status: None
+
+def check_reply_auth(client):
+    # A working WebSocket does not imply permission to call the messaging API.
+    if not TokenManager.get_self_tenant_token(client.config):
+        raise RuntimeError("No tenant token")
+
+def auth_status(error):
+    return "policy" if str(error.code) == "21001" else "auth_error"
 
 def codex_path():
     local = Path.home() / "AppData" / "Local" / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
@@ -99,6 +109,7 @@ def worker(owner=None, bind=None):
                 notify("paired")
                 reply(mid, "配对成功，可以开始对话。")
             elif owner == uid and text and text != pin:
+                check_reply_auth(client)
                 state = root / (".session-" + uuid.uuid5(uuid.NAMESPACE_URL, app + uid).hex)
                 try:
                     notify("busy")
@@ -109,6 +120,9 @@ def worker(owner=None, bind=None):
                     print("Codex", type(err).__name__)
                     answer = "本次无法获取回复，请在电脑上检查 Codex 登录和网络。"
                 reply(mid, answer)
+        except ObtainAccessTokenException as err:
+            notify(auth_status(err))
+            print("Feishu token error",err.code)
         except Exception as err:
             notify("reply_error")
             print("处理失败", type(err).__name__)
@@ -142,7 +156,11 @@ if __name__ == "__main__":
     secret = getpass.getpass("App Secret (hidden): ").strip()
     if not app or not secret:
         raise SystemExit("缺少应用凭据")
-    client = lark.Client.builder().app_id(app).app_secret(secret).build()
+    client = lark.Client.builder().app_id(app).app_secret(secret).timeout(15).build()
+    try:
+        check_reply_auth(client)
+    except ObtainAccessTokenException as err:
+        raise SystemExit(f"Feishu token error {err.code}. See README.md") from None
     handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
     pin = secrets.token_hex(8)
     print("仅发给自己的飞书机器人，切勿粘贴到其他聊天或截图中。配对码", pin)

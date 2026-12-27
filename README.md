@@ -20,6 +20,20 @@
 
 **分享给朋友**　只发 EXE 和这份指南。每个人使用自己的飞书应用、Windows 账号和 Codex 登录。不要发送密钥、配对码或带凭据的截图。
 
+## 在 Windows 查看飞书会话
+
+桌面助手使用 `codex exec`，聊天保存在本机 Codex 会话中。桌面应用侧栏不一定列出这些自动化会话。先等机器人回复完成，再在 PowerShell 运行以下命令恢复最近一次使用的助手会话。如果曾切换绑定，请核对打开的记录属于预期账号。不要同时从两个入口发送消息。
+
+```powershell
+$folder = Join-Path $env:LOCALAPPDATA 'FeishuCodex'
+$state = Get-ChildItem -LiteralPath $folder -Force -File -Filter '.session-*' |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($state) {
+    $sid = [guid](Get-Content -LiteralPath $state.FullName -Raw).Trim()
+    codex resume --sandbox read-only -C (Join-Path $folder 'work') $sid
+}
+```
+
 ## 交给 Codex 安装
 
 将仓库或解压后的源码目录交给 Codex，发送以下提示。
@@ -41,6 +55,8 @@
 ```
 
 ## 2 · 创建自己的飞书应用
+
+**已有账号，想新建一个仅自己使用的团队？** 本次测试在开发者后台从头像进入「切换账号 → 登录更多账号 → 创建企业账号」，使用原账号绑定的手机号验证。完成后，飞书生成了一个独立组织。新建应用前请看创建窗口内的组织名，避免误用原有账号。已有可用团队可跳过这一步。新组织和原身份下的同名应用有不同的 App ID 和密钥，不能混用。
 
 1. 登录[飞书开发者后台](https://open.feishu.cn/app)。在头像菜单确认当前身份。创建窗口会显示应用归属，请核对后再提交。
 2. 选择「从空白开始 → 创建企业自建应用」。名称填 `feishu-codex`，描述填「通过飞书私聊与 Windows 本机的 Codex 连续对话」，选一个图标并创建。
@@ -77,6 +93,7 @@
 
 | 现象 | 检查方法 |
 | --- | --- |
+| 飞书拒绝签发令牌（21001） | 本次在「豆包账号」下实测，应用即使已发布、可以接收私聊，仍可能拿不到回复所需的 tenant_access_token。新版连接前先验证令牌。请联系飞书支持或管理员核对该应用的策略。换用有授权的团队应用时先解除旧绑定，再使用新应用的凭据。 |
 | 无法保存长连接 | 确认窗口显示已连接或脚本显示 Feishu connected，凭据和后台属于同一个应用，电脑能访问飞书。 |
 | 误发配对码或连接日志 | 关闭旧窗口，重新启动并使用新码。如果已被其他人配对，先解除绑定。不要转发旧日志中的签名地址。 |
 | 找不到机器人 | 核对飞书身份、版本发布状态和本人是否在可用范围。 |

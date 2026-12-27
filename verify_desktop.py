@@ -8,12 +8,15 @@ import vault
 
 def verify():
     app, secret, uid = "cli_test", secrets.token_hex(20), "first"
+    assert bot.auth_status(bot.ObtainAccessTokenException("",21001,"")) == "policy"
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "test.dpapi"
         original = vars(bot).copy()
         calls = []
         try:
             bot.app, bot.pin = app, secrets.token_hex(8)
+            bot.client = None
+            bot.check_reply_auth = lambda client: None
             bot.ask = lambda text, state: calls.append(text) or "answer"
             bot.reply = lambda mid, answer: calls.append(mid)
             bot.notify = lambda event: None
@@ -48,7 +51,7 @@ def verify():
             else:
                 raise AssertionError("Damaged profile accepted")
         finally:
-            for name in ("app","pin","ask","reply","notify","jobs"):
+            for name in ("app","pin","ask","reply","notify","jobs","client","check_reply_auth"):
                 if name in original:
                     setattr(bot,name,original[name])
                 else:

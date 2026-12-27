@@ -37,7 +37,13 @@ def run(app, secret, owner):
             events.put("login")
             return
         bot.app, bot.pin = app, "" if owner else secrets.token_hex(8)
-        bot.client = bot.lark.Client.builder().app_id(app).app_secret(secret).build()
+        bot.client = bot.lark.Client.builder().app_id(app).app_secret(secret).timeout(15).build()
+        events.put("checking")
+        try:
+            bot.check_reply_auth(bot.client)
+        except bot.ObtainAccessTokenException as err:
+            events.put(bot.auth_status(err))
+            return
         ws = bot.lark.ws.Client(app, secret, event_handler=dispatcher())
         ws.on_reconnecting = lambda: events.put("offline")
         ws.on_reconnected = lambda: events.put("online")
@@ -250,6 +256,8 @@ unbind=link(bottom,"清除凭据并解除绑定",reset)
 unbind.pack(side="right")
 
 errors={
+    "policy":"飞书拒绝签发令牌（21001）。请联系管理员核查平台策略，或改用获准的团队应用。",
+    "auth_error":"飞书鉴权失败，请检查应用编号和密钥。",
     "missing":"找不到 Codex。请安装 Codex CLI 后重新打开助手。",
     "login":"请先登录 Codex，再重新打开助手。",
     "error":"连接失败。请检查网络和应用凭据。换密钥请解除绑定后重开。",
@@ -262,7 +270,7 @@ def update(event):
     global paired, online
     if event in errors:
         status.configure(text=errors[event],fg="#AD402D")
-        if event in ("missing","login","error"):
+        if event in ("missing","login","error","policy","auth_error"):
             online=False
             badge.configure(text="●  未连接",fg="#FFC59F")
             if not paired:
@@ -272,7 +280,9 @@ def update(event):
             else:
                 home_title.configure(text="未能连接，请查看下方提示")
         return
-    if event=="connecting":
+    if event=="checking":
+        status.configure(text="正在确认飞书是否允许机器人回复…",fg=blue)
+    elif event=="connecting":
         status.configure(text="正在连接飞书，请稍候…",fg=blue)
     elif event=="offline":
         online=False
