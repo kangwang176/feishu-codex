@@ -28,6 +28,7 @@ HELP = """Feishu Codex · 使用说明
 /status  当前任务和模型
 /sessions  检查各角色的会话占用
 /live  检查本机共享服务和已加载的角色
+/live ask 问题  接续当前角色已加载的空闲会话（实验）
 /cards  查看交接记录
 /stop  停止当前任务，已完成的操作不会撤销
 
@@ -203,7 +204,7 @@ class Bridge:
             rows=[f"{label} · {states[role]}" for role,label in roles.items()]
             return ("共享服务可连接，Codex 数据目录一致。\n\n"+"\n".join(rows)+
                     "\n\n加载状态仅代表该服务的内存快照。桌面侧栏和写入权限需另行确认。"
-                    "\n助手继续使用独立连接。发 /sessions 查看占用。")
+                    "\n普通消息仍用独立连接。单次接续可发 /live ask 问题。请勿同时在两端发送。")
         except live.DifferentHome:
             return "共享服务的 Codex 数据目录不符或无法核实，已停止检查。助手继续使用独立连接。"
         except Exception:
@@ -400,7 +401,12 @@ class Bridge:
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
-        if cmd in ("/team","/team!") and len(text.split(maxsplit=1))==2:
+        if cmd=="/live":
+            parts=text.split(maxsplit=2)
+            if len(parts)!=3 or parts[1]!="ask":
+                return self.bot.reply(mid,"查看共享状态发 /live，单次接续发 /live ask 问题。")
+            text="/live ask "+parts[2]
+        elif cmd in ("/team","/team!") and len(text.split(maxsplit=1))==2:
             text=" ".join(text.split(maxsplit=1))
         elif cmd in ("/team","/team!"):
             return self.bot.reply(mid,"请在 /team 后面加空格和问题。")
@@ -420,7 +426,29 @@ class Bridge:
         if text!="/card":
             threading.Thread(target=self.acknowledge,args=(mid,),daemon=True).start()
 
+    def run_live(self,prompt):
+        role=self.agents.current
+        state=self.state(role)
+        sid=self.sid(role)
+        if not sid:
+            raise live.HandoffError("当前角色尚未绑定会话，请先用普通消息初始化。")
+        if ensure_project()!=self.folder:
+            raise WrongProject()
+        with self.start_lock:
+            if self.server:
+                raise live.HandoffError("本机服务仍在使用中，未接续。")
+            self.server=live.LiveServer(self.bot.codex_path(),self.folder)
+        if role in self.agents.members:
+            prompt="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。\n"+prompt
+        def progress(message):
+            self.phase=self.agents.roles[role]+" · "+message
+            self.flow.step(role,message)
+        return self.server.handoff(sid,state,"仅做文字问答，不调用工具，不读取文件。\n"+prompt,
+                                   self.stopped,progress)
+
     def run_model(self,mid,text,settings):
+        if text.startswith("/live ask "):
+            return self.run_live(text.removeprefix("/live ask "))
         engine=self.engine()
         team=text.startswith(("/team ","/team! "))
         roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
@@ -489,6 +517,12 @@ class Bridge:
                 reason="找不到固定会话，请检查是否被归档并恢复原会话。未创建新对话。"
             elif key=="out":
                 reason="飞书未确认完整回复，请在助手的聊天记录中查看结果。"
+            elif isinstance(err,live.HandoffError):
+                reason=str(err)
+            elif isinstance(err,live.DifferentHome):
+                reason="共享服务数据目录不符或无法核实，未发起任务。"
+            elif text.startswith("/live ask "):
+                reason="共享接续未完成，未自动重发。请发 /live 检查，并在电脑端核对会话记录。"
             elif isinstance(err,FileNotFoundError):
                 reason="找不到 Codex 或工作目录，请检查项目路径。"
             elif isinstance(err,RuntimeError) and err.args and err.args[0] in (

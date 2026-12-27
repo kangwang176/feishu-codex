@@ -1,6 +1,8 @@
 """Offline checks. No real Feishu messages, Codex sessions or credentials."""
 import tempfile
 import uuid
+import queue
+import threading
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -96,6 +98,98 @@ class LiveTests(TestCase):
         request = self.create.call_args.args[0]
         self.assertEqual(request.message_id, "mid")
         self.assertEqual(request.request_body.reaction_type.emoji_type, "THINKING")
+
+    def test_handoff_is_one_shot_and_never_falls_back(self):
+        self.b.engine = Mock()
+        with patch("live.LiveServer") as factory:
+            server = factory.return_value
+            server.handoff.side_effect = ConnectionError("private")
+            self.submit("/live ask question")
+            self.assertEqual(server.handoff.call_args.args[:2], (self.sid, self.b.state()))
+            self.assertTrue(server.handoff.call_args.args[2].endswith("question"))
+            self.assertIn("未自动重发", self.b.bot.reply.call_args.args[1])
+            self.assertNotIn("private", self.b.bot.reply.call_args.args[1])
+            server.close.assert_called_once()
+            self.assertFalse(self.b.run_id)
+            self.assertIsNone(self.b.server)
+            self.submit("/live ask")
+            factory.assert_called_once()
+        self.b.engine.assert_not_called()
+
+    def test_shared_rejects_unbound_without_creating_thread(self):
+        self.b.state().unlink()
+        with patch("live.LiveServer") as factory:
+            self.submit("/live ask hello")
+            factory.assert_not_called()
+        self.assertFalse(self.b.state().exists())
+
+    def test_stop_before_handoff_never_writes(self):
+        server = live.LiveServer.__new__(live.LiveServer)
+        server.rpc = Mock()
+        self.b.stopped.set()
+        with self.assertRaises(InterruptedError):
+            server.handoff(self.sid, self.b.state(), "test", self.b.stopped, Mock())
+        server.rpc.assert_not_called()
+
+    def test_preflight_rejects_busy_unloaded_wrong_project_and_elevated_access(self):
+        server = live.LiveServer.__new__(live.LiveServer)
+        server.folder = self.root
+        server.info = {"codexHome": str(self.root)}
+        info = dict(id=self.sid, projectId="p", cwd=str(self.root), status={"type": "idle"})
+        projects = {"data": [{"id": "p", "roots": [{"path": str(self.root)}]}]}
+        safe = dict(thread=info, cwd=str(self.root), runtimeWorkspaceRoots=[str(self.root)],
+                    sandbox={"type": "readOnly", "networkAccess": False},
+                    approvalPolicy="on-request", approvalsReviewer="user")
+        read = {"thread": info}
+        busy = {"thread": dict(info, status={"type": "active"})}
+        with patch.dict("os.environ", CODEX_HOME=str(self.root)):
+            for replies in ([busy], [{"thread": dict(info, status={"type": "notLoaded"})}],
+                            [read, {"data": []}], [read, projects, dict(safe, approvalPolicy="never")],
+                            [read, projects, dict(safe, sandbox={"type": "dangerFullAccess"})],
+                            [read, projects, dict(safe, approvalsReviewer="auto_review")],
+                            [read, projects, safe, busy]):
+                server.rpc = Mock(side_effect=replies)
+                with self.assertRaises((live.HandoffError, live.WrongProject)):
+                    server.handoff(self.sid, self.b.state(), "q", self.b.stopped, Mock())
+                self.assertTrue(all(c.args[0] in ("thread/read", "project/list", "thread/resume")
+                                    for c in server.rpc.call_args_list))
+
+    def test_shared_ignores_external_approvals_and_answers(self):
+        server = live.LiveServer.__new__(live.LiveServer)
+        server.active = None
+        server.write = Mock()
+        server.events = queue.Queue()
+        def event(method, tid="our-turn", rid=None, **params):
+            msg = dict(method=method, params=dict(threadId=self.sid, turnId=tid, **params))
+            if rid:
+                msg["id"] = rid
+            server.events.put(msg)
+        event("turn/started", turn={"id":"our-turn"})
+        event("item/started", item={"type":"userMessage","clientId":"our-client"})
+        event("item/commandExecution/requestApproval", "external", "external-request")
+        event("item/completed", "external", item={"type":"agentMessage","text":"private"})
+        event("item/fileChange/requestApproval", rid="our-request")
+        event("item/completed", item={"type":"agentMessage","text":"answer"})
+        event("turn/completed", turn={"id":"our-turn","status":"completed"})
+        server.events.put(None)
+        self.assertEqual(server.collect(self.sid, "our-turn", "our-client", threading.Event(), Mock()), "answer")
+        server.write.assert_called_once_with({"id":"our-request","result":{"decision":"decline"}})
+
+    def test_steered_turn_has_no_stop_or_approval_authority(self):
+        server = live.LiveServer.__new__(live.LiveServer)
+        server.active = None
+        server.write = Mock()
+        server.interrupt = Mock()
+        server.events = queue.Queue()
+        server.events.put(dict(method="turn/started", params=dict(threadId=self.sid,turn={"id":"t"})))
+        server.events.put(dict(method="item/started", params=dict(threadId=self.sid,turnId="t",
+                               item={"type":"userMessage","clientId":"other"})))
+        server.events.put(None)
+        with self.assertRaises(live.HandoffError):
+            server.collect(self.sid, "t", "our-client", self.b.stopped, Mock())
+        self.assertIsNone(server.active)
+        server.interrupt.assert_not_called()
+        server.write.assert_not_called()
 
     def test_reaction_failure_never_adds_placeholder_or_retries_task(self):
         self.b.run_model = Mock(return_value="结果")

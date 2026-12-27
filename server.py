@@ -63,18 +63,28 @@ class Server:
         self.active = None
         self.reserved = {}
         self.folder = Path(folder).resolve()
-        self.proc = subprocess.Popen([executable, "app-server","-c","features.multi_agent=false"], cwd=self.folder,
+        self.proc = subprocess.Popen([executable, "app-server",*self.arguments], cwd=self.folder,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        threading.Thread(target=self.read, daemon=True).start()
         try:
-            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"3.1.0"},
+            self.prepare_transport()
+            self.reader=threading.Thread(target=self.read,daemon=True)
+            self.reader.start()
+            self.info=self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"3.1.0"},
                      capabilities={"experimentalApi":True})
             self.write({"method":"initialized","params":{}})
             self.project_id=None
         except Exception:
             self.close()
             raise
+
+    arguments = ("-c","features.multi_agent=false")
+
+    def prepare_transport(self):
+        pass
+
+    def messages(self):
+        return map(json.loads,self.proc.stdout)
 
     def write(self, msg):
         with self.lock:
@@ -103,16 +113,18 @@ class Server:
 
     def read(self):
         try:
-            for raw in self.proc.stdout:
-                msg = json.loads(raw)
+            for msg in self.messages():
                 method = msg.get("method")
                 if not method:
                     with self.lock:
                         q = self.pending.get(msg.get("id"))
                     if q is not None:
                         q.put(msg)
-                elif "id" in msg or method in ("item/completed","item/started","turn/completed","serverRequest/resolved"):
+                elif "id" in msg or method in ("item/completed","item/started","turn/completed","turn/started","serverRequest/resolved"):
                     self.events.put(msg)
+        except (OSError,ValueError):
+            # Malformed or closed transport. Do not print raw conversation data.
+            pass
         finally:
             with self.lock:
                 for q in self.pending.values():

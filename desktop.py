@@ -68,7 +68,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex 3.1 RC2")
+win.title("飞书助手 · Feishu Codex 3.1 RC3")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -127,12 +127,22 @@ def clear_pin():
         copied = False
 
 def close():
+    global closing
+    with lock:
+        closing = True
     clear_pin()
     if bot.bridge:
         bot.bridge.stop()
-        if bot.bridge.server:
-            bot.bridge.server.close()
+        server = bot.bridge.server
+        if server:
+            server.close()
     win.destroy()
+
+def exit_app():
+    if bot.bridge and (bot.bridge.run_id or bot.bridge.managing):
+        if not messagebox.askyesno("退出助手","仍有任务在处理。要停止任务并退出助手吗？",default="no"):
+            return
+    close()
 
 def reset():
     global closing
@@ -147,7 +157,7 @@ def reset():
         closing = True
     close()
 
-win.protocol("WM_DELETE_WINDOW",close)
+win.protocol("WM_DELETE_WINDOW",win.iconify)
 dashboard=box(win,paper)
 dashboard.pack(fill="both",expand=True)
 header = box(dashboard,navy,22,15)
@@ -156,7 +166,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex  3.1 RC2",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC3",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -269,15 +279,51 @@ def open_project():
             events.put("open_error")
     threading.Thread(target=launch,daemon=True).start()
 
+handoff_timer=None
+
 def open_thread(role=None):
-    sid=bot.bridge.sid(bot.bridge.agents.current if role is None else role) if bot.bridge else ""
-    if sid:
-        try:
-            os.startfile("codex://threads/"+sid)
+    global handoff_timer
+    if handoff_timer is not None:
+        if role is not None:
+            messagebox.showinfo("交给 Codex","已有交接等待中。如需更改，请先在主页点「取消交接」。")
             return
-        except OSError:
+        win.after_cancel(handoff_timer)
+        handoff_timer=None
+        handoff_button.configure(text="交给 Codex")
+        return
+    bridge=bot.bridge
+    if not bridge:
+        return
+    role=role or bridge.agents.current
+    try:
+        sid=bridge.sid(role)
+    except (OSError,RuntimeError,ValueError,KeyError):
+        sid=""
+    if not sid or bridge.managing:
+        messagebox.showinfo("交给 Codex","请等角色初始化或成员操作结束，再从「聊天记录」打开会话。")
+        return
+    run=bridge.run_id
+    if run and not messagebox.askyesno("交给 Codex","当前任务结束后，在 Codex 打开「"+
+            bridge.agents.roles[role]+"」的固定会话？可点「取消交接」撤销。"):
+        return
+
+    def deliver():
+        global handoff_timer
+        handoff_timer=None
+        if bot.bridge is bridge and run and bridge.run_id==run:
+            handoff_button.configure(text="取消交接")
+            handoff_timer=win.after(400,deliver)
+            return
+        handoff_button.configure(text="交给 Codex")
+        try:
+            if (bot.bridge is bridge and not bridge.managing and not bridge.run_id
+                    and not bridge.server and bridge.sid(role)==sid):
+                os.startfile("codex://threads/"+sid)
+                return
+        except (OSError,RuntimeError,ValueError,KeyError):
             pass
-    messagebox.showinfo("打开会话","没有可用的桌面链接。可在「聊天记录」查看已有消息。")
+        messagebox.showinfo("交给 Codex","会话已变更、仍在使用或无法打开。请从「聊天记录」重试。")
+    deliver()
 
 def history():
     if not bot.bridge:
@@ -368,7 +414,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC2")
+    win.title("飞书助手 · Feishu Codex 3.1 RC3")
     win.focus_set()
 
 def show_flow():
@@ -399,7 +445,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC2")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC3")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -411,19 +457,23 @@ win.bind("<Escape>",return_home)
 button(home,"流水线拓扑    →",show_flow).pack(fill="x",pady=(0,px(7)))
 controls=box(home)
 controls.pack(fill="x")
-for title,action in [("聊天记录",history),("打开会话",open_thread),("打开 Codex 项目",open_project),
-                     ("停止任务",lambda:bot.bridge and bot.bridge.stop())]:
-    link(controls,title,action).pack(side="left",expand=True)
+link(controls,"聊天记录",history).pack(side="left",expand=True)
+handoff_button=link(controls,"交给 Codex",open_thread)
+handoff_button.pack(side="left",expand=True)
+link(controls,"打开 Codex 项目",open_project).pack(side="left",expand=True)
+link(controls,"停止任务",lambda:bot.bridge and bot.bridge.stop()).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
-line(home,"请保持电脑联网且不休眠。关闭窗口后机器人下线。",9,muted,gap=12)
+line(home,"点 × 最小化到任务栏，机器人继续运行。请保持电脑联网且不休眠。",9,muted,gap=12)
 button(home,"最小化，保持运行",win.iconify,True).pack(fill="x",pady=(px(14),0))
 status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
 bottom=box(dashboard,paper,20,8)
 bottom.pack(fill="x")
 link(bottom,"使用帮助",help_user).pack(side="left")
+exit_button=link(bottom,"退出助手",exit_app)
+exit_button.pack(side="right")
 unbind=link(bottom,"清除凭据并解除绑定",reset)
-unbind.pack(side="right")
+unbind.pack(side="left",padx=px(14))
 
 errors={
     "project_error":"无法登记固定项目。请更新 Codex CLI 并检查目录权限后重启。",
@@ -546,7 +596,36 @@ if smoke:
     update("online")
     win.update_idletasks()
     assert win.winfo_reqwidth() < px(680) and win.winfo_reqheight() < px(760)
-    win.destroy()
+    from unittest.mock import Mock, patch
+    win.attributes("-alpha",0)
+    bot.bridge=Mock(run_id="test",managing=False,server=None)
+    bot.bridge.agents.roles={"main":"主会话"}
+    bot.bridge.sid.return_value="bound"
+    with patch.object(os,"startfile") as launch, patch.object(messagebox,"askyesno",return_value=True), \
+            patch.object(win,"after",return_value="timer") as later, patch.object(win,"after_cancel") as cancel:
+        open_thread("main")
+        launch.assert_not_called()
+        open_thread()
+        cancel.assert_called_once_with("timer")
+        open_thread("main")
+        bot.bridge.run_id=""
+        later.call_args.args[1]()
+        launch.assert_called_once_with("codex://threads/bound")
+    bot.bridge=Mock(run_id="test",managing=False)
+    win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+    win.update_idletasks()
+    assert win.state()=="iconic" and not closing
+    bot.bridge.stop.assert_not_called()
+    win.deiconify()
+    win.update_idletasks()
+    assert win.state()=="normal"
+    with patch.object(messagebox,"askyesno",side_effect=[False,True]):
+        exit_button.invoke()
+        assert not closing
+        exit_button.invoke()
+    assert closing
+    bot.bridge.stop.assert_called_once()
+    bot.bridge.server.close.assert_called_once()
 else:
     mutex=ctypes.windll.kernel32.CreateMutexW(None,False,"Local\\FeishuCodexDesktop_v1")
     if ctypes.windll.kernel32.GetLastError()==183:
