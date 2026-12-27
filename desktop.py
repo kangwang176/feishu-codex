@@ -148,7 +148,9 @@ def reset():
     close()
 
 win.protocol("WM_DELETE_WINDOW",close)
-header = box(win,navy,22,15)
+dashboard=box(win,paper)
+dashboard.pack(fill="both",expand=True)
+header = box(dashboard,navy,22,15)
 header.pack(fill="x")
 logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
@@ -157,7 +159,7 @@ logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=w
 text(header,"Feishu Codex  2.0",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
-strip = box(win,paper,22,14)
+strip = box(dashboard,paper,22,14)
 strip.pack(fill="x")
 steps = []
 for i, name in enumerate(("连接飞书","手机配对","开始对话")):
@@ -166,7 +168,7 @@ for i, name in enumerate(("连接飞书","手机配对","开始对话")):
     label = text(strip,str(i+1)+"   "+name,10,muted,True)
     label.pack(side="left",expand=True)
     steps.append(label)
-card = box(win,white,24,19)
+card = box(dashboard,white,24,19)
 card.pack(fill="both",expand=True,padx=px(20))
 card.grid_columnconfigure(0,minsize=px(450),weight=1)
 pages = [box(card) for _ in range(3)]
@@ -254,7 +256,7 @@ info=box(home,"#EFF8F5",14,12)
 info.pack(fill="x",pady=px(15))
 project_label=line(info,"feishu-codex",11,green,True)
 project_path=line(info,"",9,muted,gap=3)
-line(info,"发 /model 分别设置模型与推理强度。/team 问题 开始协作，/team! 要求本人确认。/cards 看交接，/status 查进度，/stop 停止。",10,navy,gap=5)
+line(info,"发 /topology 看协作拓扑，/model 设置模型与推理强度。/team 问题 开始协作，/team! 要求本人确认。/cards 看交接，/stop 停止。",10,navy,gap=5)
 def open_project():
     def launch():
         try:
@@ -327,16 +329,60 @@ def history():
     load()
 
 monitor=None
-def show_flow():
-    global monitor
-    if not bot.bridge:
-        return
-    if monitor is None or not monitor.win.winfo_exists():
-        monitor=Topology(win,bot.bridge)
-    monitor.win.deiconify()
-    monitor.win.lift()
+home_geometry=None
 
-button(home,"◈   流水线拓扑",show_flow).pack(fill="x",pady=(0,px(7)))
+def return_home(event=None):
+    if monitor is None or not monitor.win.winfo_manager():
+        return
+    if win.state()=="zoomed":
+        win.state("normal")
+    monitor.win.pack_forget()
+    dashboard.pack(fill="both",expand=True)
+    win.minsize(1,1)
+    win.resizable(False,False)
+    win.geometry(home_geometry)
+    win.geometry("")
+    win.title("飞书助手 · Feishu Codex 2.0")
+    win.focus_set()
+
+def show_flow():
+    global monitor,home_geometry
+    if not bot.bridge or (monitor and monitor.win.winfo_manager()):
+        return
+    if monitor is None:
+        monitor=Topology(win,bot.bridge,return_home)
+    win.update_idletasks()
+    home_geometry=win.geometry()
+    u=monitor.u
+    width,height=u(1110),u(688)
+    # Keep the expanded page on the same display, including a secondary monitor.
+    from ctypes import wintypes
+    user32=ctypes.windll.user32
+    class MonitorInfo(ctypes.Structure):
+        _fields_=[("size",wintypes.DWORD),("area",wintypes.RECT),
+                  ("work",wintypes.RECT),("flags",wintypes.DWORD)]
+    info=MonitorInfo()
+    info.size=ctypes.sizeof(info)
+    user32.MonitorFromWindow.restype=wintypes.HANDLE
+    screen=user32.MonitorFromWindow(wintypes.HWND(win.winfo_id()),2)
+    if user32.GetMonitorInfoW(wintypes.HANDLE(screen),ctypes.byref(info)):
+        area=info.work
+        x=max(area.left,min(win.winfo_x()+(win.winfo_width()-width)//2,area.right-width-u(18)))
+        y=max(area.top,min(win.winfo_y()+(win.winfo_height()-height)//2,area.bottom-height-u(48)))
+        position=f"+{x}+{y}"
+    else:
+        position=""
+    dashboard.pack_forget()
+    win.title("流水线拓扑 · Feishu Codex 2.0")
+    win.resizable(True,True)
+    win.minsize(u(940),u(580))
+    win.geometry(f"{width}x{height}"+position)
+    monitor.win.pack(fill="both",expand=True)
+    monitor.draw()
+    win.focus_set()
+
+win.bind("<Escape>",return_home)
+button(home,"流水线拓扑    →",show_flow).pack(fill="x",pady=(0,px(7)))
 controls=box(home)
 controls.pack(fill="x")
 for title,action in [("聊天记录",history),("打开会话",open_thread),("打开 Codex 项目",open_project),
@@ -345,9 +391,9 @@ for title,action in [("聊天记录",history),("打开会话",open_thread),("打
 activity=line(home,last_reply,10,muted,gap=3)
 line(home,"请保持电脑联网且不休眠。关闭窗口后机器人下线。",9,muted,gap=12)
 button(home,"最小化，保持运行",win.iconify,True).pack(fill="x",pady=(px(14),0))
-status=text(win,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
+status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
-bottom=box(win,paper,20,8)
+bottom=box(dashboard,paper,20,8)
 bottom.pack(fill="x")
 link(bottom,"使用帮助",help_user).pack(side="left")
 unbind=link(bottom,"清除凭据并解除绑定",reset)
@@ -430,8 +476,10 @@ if smoke:
     from types import SimpleNamespace
     from pipeline import Pipeline
     demo=SimpleNamespace(flow=Pipeline(),folder=bot.work,stopped=threading.Event())
-    panel=Topology(win,demo)
-    panel.win.withdraw()
+    bot.bridge=demo
+    show_flow()
+    panel=monitor
+    assert panel.win.winfo_toplevel() is win and not dashboard.winfo_manager()
     demo.flow.begin("/team test")
     for stage in ("server","main","gate","main","review","out"):
         demo.flow.step(stage,"test")
@@ -441,7 +489,22 @@ if smoke:
         panel.draw((px(690),px(420)))
         assert panel.map.find_withtag("node_main")
         panel.select("main")
-    panel.win.destroy()
+    panel.show_cards()
+    # The root remains withdrawn in self-test, so Tk cannot measure the canvas.
+    panel.draw((px(690),px(420)))
+    assert panel.showing_cards and panel.win.winfo_toplevel() is win
+    assert "暂无交接记录" in panel.info.get("1.0","end")
+    demo.flow.begin("/team demo")
+    demo.flow.handoff(dict(sender="main",recipient="review",kind="draft"))
+    panel.draw((px(690),px(420)))
+    assert "主会话 → 独立复核" in panel.info.get("1.0","end")
+    panel.show_cards()
+    return_home()
+    show_flow()
+    assert panel is monitor and panel.win.winfo_manager()
+    return_home()
+    assert dashboard.winfo_manager() and not panel.win.winfo_manager()
+    bot.bridge=None
     bot.pin="1234567890abcdef"
     update("online")
     assert code["text"]==bot.pin

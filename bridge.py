@@ -8,8 +8,9 @@ from project import ensure_project
 from pipeline import Pipeline, NODES
 from exchange import collaborate, InvalidCard
 from model_menu import ModelMenu
+from flow_card import FlowCard
 
-HELP = "/model 分别设置主会话与复核模型、推理强度\n/team 问题  双向卡片协作\n/team! 问题  交付前由本人确认方案\n/cards 查看卡片交接\n/status 查看进度\n/stop 停止任务\n/card 测试审批（不执行命令）\n/help 帮助"
+HELP = "/topology 查看协作拓扑\n/model 分别设置主会话与复核模型、推理强度\n/team 问题  双向卡片协作\n/team! 问题  交付前由本人确认方案\n/cards 查看卡片交接\n/status 查看进度\n/stop 停止任务\n/card 测试审批（不执行命令）\n/help 帮助"
 
 
 def card(title, text, token="", actions=()):
@@ -45,6 +46,7 @@ class Bridge:
         self.pending=None
         self.stopped=threading.Event()
         self.flow=Pipeline()
+        self.topology=FlowCard(self)
 
     def state(self,role="main"):
         return Path(str(self.prefix)+("" if role=="main" else "-review"))
@@ -68,6 +70,7 @@ class Bridge:
         res=self.bot.client.im.v1.message.reply(req)
         if not res.success():
             raise RuntimeError("Card rejected",res.code)
+        return getattr(getattr(res,"data",None),"message_id",None)
 
     def control(self,mid):
         with self.lock:
@@ -97,6 +100,11 @@ class Bridge:
     def callback(self,uid,val):
         if uid!=self.uid or not uid:
             return feedback("仅限已绑定用户")
+        if "topology" in val:
+            result=self.topology.click(val)
+            if isinstance(result,str):
+                return feedback(result)
+            return P2CardActionTriggerResponse({"card":{"type":"raw","data":result}})
         if "menu" in val:
             try:
                 result=self.models.click(val,card)
@@ -154,14 +162,15 @@ class Bridge:
             req=dict(key=secrets.token_urlsafe(24),event=threading.Event(),allow=False,until=time.monotonic()+120)
             if proposal is not None:
                 req["confirmation"]="已确认本次文字方案，未授权执行操作"
+            req["card"]=card(title,body+"\n\n2 分钟内有效，超时自动拒绝。",req["key"],
+                [("yes","确认方案" if proposal is not None else "允许一次","primary"),("no","拒绝","danger"),("stop","停止","default")])
             self.pending=req
             self.phase="等待确认"
             previous=self.flow.read()
             self.flow.step("gate","等待本人确认，120 秒内有效","wait")
         outcome="发卡失败，已拒绝"
         try:
-            self.send_card(mid,card(title,body+"\n\n2 分钟内有效，超时自动拒绝。",req["key"],
-                [("yes","确认方案" if proposal is not None else "允许一次","primary"),("no","拒绝","danger"),("stop","停止","default")]))
+            self.send_card(mid,req["card"])
             responded=req["event"].wait(max(0,req["until"]-time.monotonic()))
             outcome=("允许一次" if req["allow"] else "已拒绝") if responded else "超时，已拒绝"
             return req["allow"] and not self.stopped.is_set()
@@ -197,6 +206,8 @@ class Bridge:
             return self.bot.reply(mid,HELP)
         if text=="/status":
             return self.control(mid)
+        if text=="/topology":
+            return self.topology.open(mid)
         if text=="/cards":
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":

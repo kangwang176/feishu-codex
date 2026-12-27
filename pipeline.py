@@ -66,6 +66,7 @@ class Pipeline:
             if old and old != key:
                 row["states"][old] = "done"
                 edge = (old, key)
+                row["last_edge"] = edge
                 if edge not in row["edges"]:
                     row["edges"].append(edge)
             row["current"] = key
