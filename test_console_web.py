@@ -22,16 +22,19 @@ class ConsoleTests(TestCase):
         self.b=self.bot.bridge=Bridge(self.bot,"fake-user")
         self.b.state().write_text(str(uuid.uuid4()))
         self.b.state("review").write_text(str(uuid.uuid4()))
-        self.panel=Console(self.bot,lambda:True,Mock())
+        self.panel=Console(self.bot,lambda:True)
         self.panel.monitor.snapshot=Mock(return_value={})
-        self.http=WebServer(self.panel)
+        self.http=WebServer(self.panel,port=0)
+        access=self.http.access
+        self.token=access.public("/api/access/request","",{"name":"test"})["token"]
+        access.decide(next(iter(access.pending.values()))["id"],True)
         self.addCleanup(self.http.close)
 
     def request(self,path,data=None,**headers):
         c=HTTPConnection(self.http.host,timeout=4)
         try:
             values={"Origin":"http://"+self.http.host,"Content-Type":"application/json",
-                    "Authorization":self.http.auth.decode()}
+                    "Authorization":"Bearer "+self.token}
             values.update(headers)
             c.request("GET" if data is None else "POST",path,
                       None if data is None else json.dumps(data),values)
@@ -46,22 +49,23 @@ class ConsoleTests(TestCase):
         for path in FILES:
             code,body=self.request(path)
             self.assertEqual(code,200)
-            self.assertNotIn(self.http.token.encode(),body)
+            self.assertNotIn(self.token.encode(),body)
         for path in ["/api/state","/../desktop.py","/web/ui.js"]:
             self.assertEqual(self.request(path)[0],404)
         code,raw=self.request("/api/state",{})
         self.assertEqual(code,200)
         self.assertEqual(len(json.loads(raw)["roles"]),2)
-        for secret in [self.b.uid,self.b.sid(),self.http.token]:
+        for secret in [self.b.uid,self.b.sid(),self.token]:
             self.assertNotIn(secret.encode(),raw)
 
     def test_refuse_cross_origin_and_missing_auth(self):
+        self.panel.set_icon=Mock()
         for kwargs in [{"Authorization":""},{"Origin":"null"},{"Origin":"https://external.invalid"},
                        {"Host":"example.invalid"},{"Content-Type":"text/plain"}]:
-            self.assertEqual(self.request("/api/native",{},**kwargs)[0],403)
-        self.panel.show_native.assert_not_called()
-        self.assertEqual(self.request("/api/native",{})[0],200)
-        self.panel.show_native.assert_called_once()
+            self.assertEqual(self.request("/api/tray",{"enable":True},**kwargs)[0],403)
+        self.panel.set_icon.assert_not_called()
+        self.assertEqual(self.request("/api/tray",{"enable":True})[0],200)
+        self.panel.set_icon.assert_called_once()
 
     def test_tray_opt_in_and_idle_exit(self):
         self.panel.set_icon=Mock()
@@ -80,12 +84,63 @@ class ConsoleTests(TestCase):
         self.panel.request_exit.assert_called_once()
         self.assertTrue(self.b.managing)
 
+    def test_public_access_is_limited_and_revocation_immediate(self):
+        headers={"Authorization":""}
+        code,raw=self.request("/api/access/status",{},**headers)
+        self.assertEqual((code,json.loads(raw)),(200,{"authorized":False,"code":None}))
+        self.assertEqual(self.request("/api/state",{},**headers)[0],403)
+        code,raw=self.request("/api/access/request",{"name":"browser"},**headers)
+        self.assertEqual(code,200)
+        pending=json.loads(raw)
+        headers["Authorization"]="Bearer "+pending["token"]
+        state=json.loads(self.request("/api/state",{})[1])
+        req=state["requests"][0]
+        self.assertEqual(req["code"],pending["code"])
+        self.assertNotIn(pending["token"],str(state))
+        data={"allow":True,"id":req["id"]}
+        self.assertEqual(self.request("/api/access/decide",data,**headers)[0],403)
+        self.assertEqual(self.request("/api/access/decide",data)[0],200)
+        self.assertEqual(self.request("/api/state",{},**headers)[0],200)
+        self.assertEqual(self.request("/api/access/revoke",data)[0],200)
+        self.assertEqual(self.request("/api/state",{},**headers)[0],403)
+
+    def test_exclusive_binding_and_no_token_in_url(self):
+        with self.assertRaises(OSError):
+            WebServer(self.panel,port=self.http.server_port)
+        with patch("console_web.os.startfile") as launch:
+            self.http.open()
+            launch.assert_called_once_with("http://"+self.http.host+"/")
+
+    def test_restart_when_idle_only_and_failure_rolls_back(self):
+        self.panel.request_exit=Mock(side_effect=OSError())
+        self.b.run_id="running"
+        self.assertEqual(self.request("/api/restart",{"confirmed":True})[0],409)
+        self.panel.request_exit.assert_not_called()
+        self.b.run_id=""
+        self.assertEqual(self.request("/api/restart",{"confirmed":True})[0],503)
+        self.assertFalse(self.b.managing)
+        self.panel.request_exit.side_effect=None
+        self.assertEqual(self.request("/api/restart",{"confirmed":True})[0],200)
+        self.panel.request_exit.assert_called_with("restart")
+
     def test_split_activity_owner_and_missing_snapshot(self):
         self.panel.monitor.snapshot.return_value={self.b.sid():("idle",False)}
         with patch("console_web.owner_kind",side_effect=["desktop","external"]):
             main,review=self.panel.snapshot(self.b)["roles"]
         self.assertEqual((main["ownerLabel"],main["status"]),("桌面已加载","空闲"))
         self.assertEqual((review["ownerLabel"],review["status"]),("其他程序占用","检查中"))
+
+    def test_handoff_after_original_run_only(self):
+        b=self.b
+        with patch("console_web.os.startfile") as open_thread:
+            for changed in (True,False):
+                request=self.panel.handoff=("main",b.sid(),"old")
+                b.run_id="new" if changed else ""
+                self.panel.deliver(b,request)
+                self.assertIsNone(self.panel.handoff)
+                if changed:
+                    open_thread.assert_not_called()
+            open_thread.assert_called_once_with("codex://threads/"+b.sid())
 
     def test_refuse_unconfirmed_or_changed_desktop_targets(self):
         for confirmed,targets in ((False,["main"]),(True,["review"]),("yes",["main"])):

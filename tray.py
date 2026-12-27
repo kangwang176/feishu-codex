@@ -1,4 +1,4 @@
-"""Windows notification-area icon on Tk's existing GUI thread."""
+"""Windows notification-area icon on the background message thread."""
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -63,25 +63,6 @@ def restore_existing(name=CLASS):
     return bool(hwnd and post(hwnd, RESTORE, 0, 0))
 
 
-send_message = api(USER.SendMessageW, c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-get_parent = api(USER.GetParent, w.HWND, w.HWND)
-
-
-def window_icons(root):
-    # Tk wraps the client area in a native top-level window. Give Explorer
-    # a dedicated large icon instead of letting it upscale the caption icon.
-    root.update_idletasks()
-    hwnd = get_parent(root.winfo_id())
-    icons = []
-    if hwnd:
-        for kind, size in ((0, USER.GetSystemMetrics(49) or 16), (1, 64)):
-            handle = load_image(None, str(ICON), 1, size, size, 0x10)
-            if handle:
-                send_message(hwnd, 0x80, kind, handle)  # WM_SETICON
-                icons.append(handle)
-    return icons
-
-
 def tray_icon():
     size = USER.GetSystemMetrics(49) or 16  # SM_CXSMICON at the current DPI
     return load_image(None, str(ICON), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
@@ -90,7 +71,6 @@ def tray_icon():
 class Tray:
     def __init__(self, restore, quit_app, name=CLASS):
         self.restore, self.quit_app = restore, quit_app
-        self.open_web = None
         self.pending = deque()
         self.visible = False
         self.name = name
@@ -135,9 +115,7 @@ class Tray:
             self.restore()
             return
         try:
-            if self.open_web:
-                append(menu, 0, 3, "打开网页控制台")
-            append(menu, 0, 1, "打开飞书助手")
+            append(menu, 0, 1, "打开网页控制台")
             append(menu, 0, 2, "退出助手")
             point = w.POINT()
             USER.GetCursorPos(c.byref(point))
@@ -150,21 +128,18 @@ class Tray:
             self.restore()
         elif choice == 2:
             self.quit_app()
-        elif choice == 3 and self.open_web:
-            self.open_web()
 
     def dispatch(self):
-        # Tcl is already dispatching native messages inside the ctypes callback.
-        # Only enter Tk again from its own timer, never from the window proc.
+        # Dispatch outside of the native callback.
         while self.pending and self.hwnd:
             self.pending.popleft()()
 
     def _window_proc(self, hwnd, msg, wp, lp):
         if msg == RESTORE:
-            self.pending.append(self.open_web or self.restore)
+            self.pending.append(self.restore)
         elif msg == TRAY and wp == 1:
             if lp in (WM_LBUTTONUP, 0x400, 0x401):
-                self.pending.append(self.open_web or self.restore)
+                self.pending.append(self.restore)
             elif lp in (WM_RBUTTONUP, WM_CONTEXTMENU):
                 self.pending.append(self._menu)
         elif msg == self.recreated and msg and self.visible:

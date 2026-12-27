@@ -14,19 +14,86 @@ for(const icon of all("[data-icon]")){
  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),path=document.createElementNS(ns,"path");
  svg.setAttribute("viewBox","0 0 24 24");path.setAttribute("d",paths[icon.dataset.icon]);svg.append(path);icon.append(svg);
 }
-const token=location.hash.slice(1)||sessionStorage.getItem("session");
-if(location.hash){history.replaceState(null,"","/");sessionStorage.setItem("session",token)}
 let state,mode="single",page="home",reading=0,loading=false,sending=false,roster="",exiting=false;
 function el(tag,text,cls=""){const node=document.createElement(tag);node.textContent=text;node.className=cls;return node}
 function warn(text=""){$("alert").textContent=text;$("alert").hidden=!text}
+const storageKey="feishu-codex.browser.v1";
+let restarting=false,wasPending=false,devicesKey="";
+function credential(){return localStorage.getItem(storageKey)||""}
 async function api(action,data={}){
- if(!token)throw Error("请双击 FeishuCodex.exe 打开控制台。");
- const res=await fetch("/api/"+action,{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(data),signal:AbortSignal.timeout(action==="history"?70000:12000)});
+ const headers={"Content-Type":"application/json"};
+ const token=credential();
+ if(token)headers.Authorization="Bearer "+token;
+ const res=await fetch("/api/"+action,{method:"POST",credentials:"omit",redirect:"error",headers,body:JSON.stringify(data),signal:AbortSignal.timeout(action==="history"?70000:12000)});
  const value=await res.json();
- if(!res.ok)throw Error(value.error||"请求失败。");
+ if(!res.ok)throw Object.assign(Error(value.error||"请求失败。"),{status:res.status});
  return value;
 }
-function error(e){warn(e.name==="TypeError"||e.name==="TimeoutError"?"连接中断，请双击 FeishuCodex.exe 重新打开网页。":e.message)}
+function error(e){warn(e.name==="TypeError"||e.name==="TimeoutError"?"无法连接本机后台，请检查助手是否运行。":e.message)}
+function gate(online,code){
+ if(state&&online){location.reload();return}
+ $("secret").value="";
+ $("pinCode").textContent="";$("pinCode").hidden=true;
+ $("qr").removeAttribute("src");$("qr").hidden=true;
+ state=null;
+ document.querySelector("nav").hidden=$("notice").hidden=true;
+ if(page!=="access")show("access");
+ $("connection").textContent=online?"后台在线":restarting?"后台重启中":"后台不可达";
+ $("dot").className=online?"up":"";
+ $("accessTitle").textContent=online?(code?"等待确认":"此浏览器尚未授权"):restarting?"后台正在重启…":"暂时无法连接后台";
+ $("accessHelp").textContent=online?(code?"确认后会自动进入控制台。":wasPending?"请求已被拒绝或过期，可重新申请。":"此浏览器首次使用需要确认。授权保存在本机浏览器中，关闭标签页不会退出后台。"):"正在自动重连。若已退出，请双击 FeishuCodex.exe 启动。";
+ $("enroll").hidden=!online||!!code;
+ $("waiting").hidden=!online||!code;
+ $("code").textContent=code||"";
+ if(code)wasPending=true;
+ $("send").disabled=true;
+}
+function deviceRow(d,pending){
+ const row=el("div","","line accessRow");
+ row.append(el("span",d.name+(d.current?" · 当前浏览器":"")),el("small",pending?"请求编号 "+d.code:d.since));
+ function action(label,allow){
+  const btn=el("button",label);
+  btn.onclick=async()=>{
+   if(allow===true&&!confirm("已在目标浏览器核对编号 "+d.code+"，允许它长期管理助手？"))return;
+   if(!pending&&!confirm("撤销「"+d.name+"」的管理权限？该浏览器需要重新申请。"))return;
+   try{
+    await api(pending?"access/decide":"access/revoke",{id:d.id,allow});
+    if(d.current){localStorage.removeItem(storageKey);location.reload();return}
+    await refresh();
+   }catch(e){error(e)}
+  };
+  row.append(btn);
+ }
+ if(pending){action("允许",true);action("拒绝",false)}else action(d.current?"退出登录":"撤销");
+ return row;
+}
+function settings(s){
+ $("feishu").textContent=s.online?"飞书已连接":"飞书未连接";
+ $("feishu").className=s.online?"":"warn";
+ $("codex").textContent="Codex · "+s.codex;
+ $("detail").textContent=s.detail+" · "+$("codex").textContent;
+ $("logs").textContent=s.logs.join("\n");
+ $("setup").hidden=!s.setup;
+ $("pairing").hidden=!s.pairing;
+ if(!s.pairing){$("pinCode").textContent="";$("pinCode").hidden=true}
+ $("unbind").hidden=!s.configured;
+ $("unbind").disabled=$("restart").disabled=!!(s.running||s.managing);
+ $("project").disabled=$("thread").disabled=!s.paired;
+ $("thread").textContent=s.handoff?"取消交接 · "+(s.roles.find(r=>r.key===s.handoff)?.name||"等待中"):"在 Codex 中打开";
+ $("cancel").hidden=!s.scanning;
+ $("register").disabled=$("connect").disabled=!!s.scanning;
+ $("qr").hidden=!s.qr;
+ if(s.qr&&$("qr").getAttribute("src")!==s.qr)$("qr").src=s.qr;
+ if(!s.qr)$("qr").removeAttribute("src");
+ const key=JSON.stringify([s.devices,s.requests]);
+ if(key!==devicesKey){
+  devicesKey=key;
+  $("notice").hidden=!s.requests.length;
+  $("accessNotice").textContent=s.requests.length+" 个浏览器请求授权 · 前往核对 →";
+  $("requests").replaceChildren(...s.requests.map(d=>deviceRow(d,true)));
+  $("devices").replaceChildren(...s.devices.map(d=>deviceRow(d,false)));
+ }
+}
 function show(name){
  page=name;warn();
  for(const n of all("section"))n.hidden=n.id!==page;
@@ -98,13 +165,14 @@ function list(id,rows){
 function render(s){
  state=s;
  $("clock").textContent="更新于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
- $("dot").className=s.online?"up":"";
- $("connection").textContent=s.online?"飞书已连接":"飞书未连接";
- $("phase").textContent=s.running?(s.task?.nodes.some(n=>n.state==="busy")?"等待会话":"进行中"):s.phase||"待配对";
+ settings(s);
+ $("dot").className="up";
+ $("connection").textContent="后台在线";
+ $("phase").textContent=s.running?(s.task?.nodes.some(n=>n.state==="busy")?"等待会话":"进行中"):s.phase||(s.configured?"等待连接":"待配对");
  $("count").textContent=s.roles.filter(r=>r.bound).length;
  $("loaded").textContent=s.roles.filter(r=>r.owner==="desktop").length;
  $("folder").textContent=s.folder;
- $("bind").textContent=(s.paired?"已绑定本人":"尚未配对")+(s.receipt?" · "+s.receipt:"");
+ $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
  $("tray").checked=!!s.tray;$("tray").disabled=s.tray==null;
  $("exit").disabled=!!(s.running||s.managing);
@@ -128,9 +196,25 @@ function render(s){
 }
 async function refresh(){
  if(loading||exiting)return;loading=true;
- try{const s=await api("state");if(exiting)return;if(!state)warn();render(s)}
- catch(e){if(exiting)return;state=null;error(e);$("send").disabled=true;$("connection").textContent="控制台已断开";$("dot").className=""}
- finally{loading=false}
+ try{
+  if(!state){
+   const a=await api("access/status");
+   if(!a.authorized){gate(true,a.code);return}
+  }
+  const s=await api("state");
+  if(exiting)return;
+  if(!state){
+   warn();restarting=false;devicesKey="";
+   document.querySelector("nav").hidden=false;
+   show(s.paired||s.configured?"home":"settings");
+  }
+  render(s);
+ }catch(e){
+  if(exiting)return;
+  if(e.status===403){gate(true);return}
+  if(e.name==="TypeError"||e.name==="TimeoutError"){gate(false);return}
+  error(e);
+ }finally{loading=false}
 }
 async function read(){
  const request=++reading,role=$("reader").value;
@@ -162,23 +246,65 @@ $("stop").onclick=async()=>{
  if(!confirm("确定停止任务 #"+number+" 吗？"+(state?.task?.desktop?"已投递的桌面消息仍可能执行。":"")))return;
  try{await api("stop",{number});await refresh()}catch(e){error(e)}
 };
-$("native").onclick=()=>api("native").catch(error);
-$("tray").onchange=async()=>{try{await api("tray",{enable:$("tray").checked})}catch(e){error(e)}await refresh()};
-$("exit").onclick=async()=>{
- if(!confirm("退出后台并断开飞书连接？双击 FeishuCodex.exe 可再次启动。"))return;
- exiting=true;
+$("browserName").value=/Edg\//.test(navigator.userAgent)?"Edge":/Firefox/.test(navigator.userAgent)?"Firefox":/Chrome/.test(navigator.userAgent)?"Chromium 浏览器":"本机浏览器";
+$("request").onclick=async()=>{
+ $("request").disabled=true;warn();
  try{
-  await api("exit",{confirmed:true});
-  sessionStorage.removeItem("session");
-  document.body.replaceChildren(el("main",""));
-  document.querySelector("main").append(el("h1","已请求退出后台"),el("p","可以关闭此页。双击 FeishuCodex.exe 可重新启动。"));
- }catch(e){exiting=false;error(e);await refresh()}
+  const result=await api("access/request",{name:$("browserName").value.trim()});
+  if(result.token){localStorage.setItem(storageKey,result.token);gate(true,result.code)}
+  await refresh();
+ }catch(e){error(e)}finally{$("request").disabled=false}
 };
+$("windows").onclick=async()=>{
+ try{await api("access/windows");warn("请在 Windows 确认窗口核对编号。")}catch(e){error(e)}
+};
+$("accessNotice").onclick=()=>{show("settings");$("requests").scrollIntoView({block:"center"})};
+async function perform(action,data={}){
+ warn();
+ try{await api(action,data);await refresh()}catch(e){error(e)}
+}
+$("project").onclick=()=>perform("project");
+$("thread").onclick=()=>{
+ if(!state)return;
+ if(state.handoff)return perform("thread",{cancel:true});
+ if(state.running&&!confirm("本次任务结束后在 Windows Codex 打开该角色的固定会话？可在此处取消交接。"))return;
+ perform("thread",{role:$("reader").value,wait:state.running,number:state.task?.number});
+};
+$("register").onclick=()=>{
+ if(confirm("仅用于创建新应用。确认已检查企业身份和同名应用，继续获取飞书二维码？"))perform("register",{confirmed:true,images:$("images").checked});
+};
+$("cancel").onclick=()=>perform("cancel");
+$("connect").onclick=()=>{
+ const secret=$("secret").value.trim();$("secret").value="";
+ perform("connect",{app:$("app").value.trim(),secret});
+};
+$("pin").onclick=async()=>{
+ if(!$("pinCode").hidden){$("pinCode").textContent="";$("pinCode").hidden=true;return}
+ try{$("pinCode").textContent=(await api("pin")).pin;$("pinCode").hidden=false}catch(e){error(e)}
+};
+$("tray").onchange=()=>perform("tray",{enable:$("tray").checked});
+for(const [action,question] of Object.entries({
+ restart:"重启后台？飞书将短暂离线，本页会自动重连。",
+ exit:"退出后台并断开飞书连接？双击 FeishuCodex.exe 可再次启动。",
+ unbind:"清除本机飞书凭据、配对和所有浏览器授权，并退出后台？Codex 对话将保留。"
+})){
+ $(action).onclick=async()=>{
+  if(!confirm(question))return;
+  exiting=true;
+  try{
+   await api(action,{confirmed:true});
+   if(action==="restart"){exiting=false;restarting=true;gate(false);return}
+   if(action==="unbind")localStorage.removeItem(storageKey);
+   document.body.replaceChildren(el("main",""));
+   document.querySelector("main").append(el("h1",action==="unbind"?"已解除绑定":"已请求退出后台"),el("p","可以关闭此页。双击 FeishuCodex.exe 可重新启动。"));
+  }catch(e){exiting=false;error(e);await refresh()}
+ };
+}
 $("boot").onchange=async()=>{try{await api("startup",{enable:$("boot").checked})}catch(e){error(e)}await refresh()};
 $("probe").onclick=async()=>{
  $("diagnosis").hidden=false;$("diagnosis").textContent="正在检查…";
  try{$("diagnosis").textContent=(await api("probe")).text}catch(e){$("diagnosis").textContent="检查未完成";error(e)}
 };
-$("send").disabled=true;show("home");refresh();
+$("send").disabled=true;show("access");refresh();
 setInterval(()=>{if(!document.hidden)refresh()},2500);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()});

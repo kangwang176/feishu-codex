@@ -7,8 +7,8 @@
 </head>
 <body>
 <aside>
-<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.0 α3</small></div></div>
-<nav>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.0 α4</small></div></div>
+<nav hidden>
 <button data-page="home"><i data-icon="home"></i>工作台</button>
 <button data-page="agents"><i data-icon="users"></i>智能体</button>
 <button data-page="history"><i data-icon="time"></i>聊天记录</button>
@@ -20,8 +20,23 @@
 <main>
 <header><span class="project"><i data-icon="folder"></i>feishu-codex</span><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
 <div id="alert" hidden role="alert"></div>
-<section id="home">
+<div id="notice" hidden><button id="accessNotice"></button></div>
+<section id="access">
+<article><h1 id="accessTitle">正在连接本机后台…</h1>
+<p id="accessHelp">关闭此页不会退出后台。</p>
+<div id="enroll" hidden>
+<label>浏览器名称<input id="browserName" type="text" maxlength="32" value="本机浏览器"></label>
+<button id="request" class="primary">申请授权</button>
+</div>
+<div id="waiting" hidden>
+<small>请核对授权请求编号 · 3 分钟内有效</small><strong id="code"></strong>
+<p>在已授权浏览器的「连接与设置」中批准，或在这台电脑上确认。请勿批准他人发起的请求。</p>
+<button class="primary" id="windows">在 Windows 中确认</button>
+</div>
+</article></section>
+<section id="home" hidden>
 <h1>工作台</h1>
+<div class="health"><span>后台在线</span><span id="feishu"></span><span id="codex"></span><span>浏览器已授权</span></div>
 <div class="metrics">
 <article><span>助手任务</span><strong id="phase">—</strong></article>
 <article><span>已绑定智能体</span><strong id="count">—</strong></article>
@@ -45,21 +60,39 @@
 /switch 名称
 /model</pre></article></section>
 <section id="history" hidden><h1>聊天记录</h1><article>
-<div class="line"><select id="reader" aria-label="历史角色"></select><button id="read">刷新记录</button></div>
+<div class="line"><select id="reader" aria-label="历史角色"></select><button id="read">刷新记录</button><button id="thread">在 Codex 中打开</button></div>
 <p>只读查询最近 40 条消息，不恢复会话，不取得写锁。</p><div id="messages"></div></article></section>
 <section id="trace" hidden><h1>任务拓扑</h1>
 <article><div class="line"><h2 id="taskTitle">当前任务</h2><button id="stop" hidden>停止本次任务</button></div><div id="nodes"></div><p id="approval"></p></article>
 <article><h2>协作交接</h2><div id="cards"></div></article>
 <article><h2>执行记录</h2><div id="events"></div></article></section>
 <section id="settings" hidden><h1>连接与设置</h1>
-<article><div class="line"><h2>飞书机器人</h2><button id="native">打开助手窗口</button></div>
-<p id="bind"></p><p>配对与凭据由 Windows 助手管理。审批仅限已绑定的飞书私聊。</p>
+<article><h2>飞书机器人</h2>
+<p id="bind"></p><p id="detail"></p>
+<div id="setup" hidden>
+<p>已有机器人请直接连接。新建前请核对企业身份和同名应用，扫码将申请私聊读取、机器人发消息、消息事件和卡片回调。</p>
+<label><input type="checkbox" id="images"> 同时申请图片与文件资源权限，用于图形拓扑</label>
+<div class="line"><button id="register" class="primary">扫码创建机器人</button><button id="cancel" hidden>取消扫码</button></div>
+<img id="qr" hidden alt="用飞书扫码确认创建">
+<details><summary>连接已有的飞书应用</summary>
+<label>App ID<input type="text" id="app" placeholder="cli_…" autocomplete="off"></label>
+<label>App Secret<input type="password" autocomplete="off" id="secret"></label>
+<button id="connect">连接飞书</button></details>
+</div>
+<div id="pairing" hidden><p>请核对长连接事件、卡片回调和仅本人可用的发布范围。用本人飞书私聊机器人，单独发送本次配对码。</p>
+<button id="pin">显示或隐藏配对码</button><pre hidden id="pinCode"></pre></div>
+<p>凭据在配对后由 Windows 加密保存。审批仅限已绑定的飞书私聊。</p>
+<button id="unbind" hidden>清除凭据并解除绑定</button></article>
+<article><h2>浏览器授权</h2><p>仅授权你自己的浏览器。授权后可以查看会话、发起任务和管理后台。</p>
+<div id="requests"></div><div id="devices"></div></article>
+<article><h2>后台运行</h2>
 <div class="line"><label for="boot">登录 Windows 后自动在后台运行</label><input type="checkbox" id="boot"></div>
 <div class="line"><label for="tray">在 Windows 右下角显示托盘图标</label><input type="checkbox" id="tray"></div>
 <p>关闭网页后机器人继续运行。双击 FeishuCodex.exe 即可重新打开控制台。</p>
-<div class="line"><small id="exitNote">退出后机器人将离线，保留配对和聊天记录。</small><button id="exit">退出后台</button></div></article>
-<article><h2>固定项目</h2><pre id="folder"></pre><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
+<div class="line"><small id="exitNote">退出后机器人将离线，保留配对和聊天记录。</small><button id="restart">重启后台</button><button id="exit">退出后台</button></div></article>
+<article><div class="line"><h2>固定项目</h2><button id="project">打开 Codex 项目</button></div><pre id="folder"></pre><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
 <p>只检查本机控制接口与已加载角色，不会启动共享服务或改变会话。</p><pre id="diagnosis" hidden></pre></article>
+<article><h2>运行日志</h2><p>仅显示本次运行最近 100 条状态，不记录消息内容和凭据。</p><pre id="logs"></pre></article>
 </section>
 </main>
 </body></html>

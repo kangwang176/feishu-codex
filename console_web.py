@@ -1,7 +1,9 @@
 """Loopback web console for the single, owner-bound Windows assistant."""
 import json
 import os
-import secrets
+import socket
+import subprocess
+from browser_access import Access,digest
 import sys
 import threading
 import time
@@ -12,6 +14,7 @@ from pipeline import STATES, node_info
 from desktop_queue import activity, local_projects, owner_kind
 from server import MissingRecord
 
+PORT=19510
 ROOT=Path(__file__).resolve().parent
 FILES={"/":("web/index.html","text/html; charset=utf-8"),
        "/ui.js":("web/ui.js","text/javascript; charset=utf-8"),
@@ -108,15 +111,16 @@ ACTIVITY={"idle":"空闲","queued":"等待执行","running":"正在处理","unkn
 
 
 class Console:
-    def __init__(self,bot,connection,show_native,*,request_exit=None,set_icon=None):
+    def __init__(self,bot,connection,*,runtime=None,request_exit=None,set_icon=None):
         self.bot=bot
         self.connection=connection
-        self.show_native=show_native
+        self.runtime=runtime
         self.request_exit=request_exit
         self.set_icon=set_icon
         self.icon_pref=bot.root/"tray.enabled"
         self.slow=threading.BoundedSemaphore(1)
         self.monitor=ActivityMonitor()
+        self.handoff=None
 
     def snapshot(self,b):
         try:
@@ -126,6 +130,8 @@ class Console:
         result=dict(online=self.connection(),paired=bool(b),startup=boot,roles=[],task=None,
                     tray=self.icon_pref.exists() if self.set_icon else None,
                     project=self.bot.work.name,folder=str(self.bot.work),running=False)
+        if self.runtime:
+            result.update(self.runtime.snapshot())
         if not b:
             return result
         with b.lock:
@@ -147,6 +153,7 @@ class Console:
                     selected=k==b.agents.current,model=model.get("model","沿用会话设置"),effort=model.get("effort",""),
                     bound=bool(sid),owner=owner,ownerLabel=OWNER[owner],activity=phase,status=status))
             result.update(phase=b.phase,running=bool(b.run_id),managing=b.managing,
+                          handoff=self.handoff[0] if self.handoff else "",
                           pending=bool(b.pending),receipt=b.receipts.describe(),answer=b.web_answer)
             row=b.flow.read()
             if row:
@@ -162,20 +169,52 @@ class Console:
                     events=[[t,labels[k],m] for t,k,m in row["events"][-30:]],cards=row["cards"])
         return result
 
+    def deliver(self,b,request):
+        while True:
+            with b.lock:
+                if self.handoff is not request:
+                    return
+                role,sid,run=request
+                if b.run_id!=run:
+                    self.handoff=None
+                    try:
+                        if (self.bot.bridge is b and not b.run_id and not b.managing and not b.server
+                            and role in b.agents.roles and b.sid(role)==sid):
+                            os.startfile("codex://threads/"+sid)
+                            return
+                    except (OSError,ValueError,KeyError,RuntimeError):
+                        pass
+                    if self.runtime:
+                        self.runtime.record("交接未完成，请核对会话并在空闲时重试")
+                    return
+            time.sleep(.4)
+
     def handle(self,path,data):
         b=self.bot.bridge
         if path=="/api/state":
             return self.snapshot(b)
-        if path=="/api/native":
-            self.show_native()
-            return {}
-        if path=="/api/exit" and self.request_exit and data.get("confirmed") is True:
+        if self.runtime:
+            if path=="/api/connect":
+                return self.runtime.start(data.get("app"),data.get("secret"))
+            if path=="/api/register" and data.get("confirmed") is True:
+                return self.runtime.register(data.get("images") is True)
+            if path=="/api/cancel":
+                return self.runtime.cancel()
+            if path=="/api/pin":
+                return self.runtime.pin()
+        if path in ("/api/exit","/api/restart","/api/unbind") and self.request_exit and data.get("confirmed") is True:
             if b:
                 with b.lock:
                     if b.run_id or b.managing:
                         raise ValueError("仍有任务在处理，请等任务结束后再退出。")
                     b.managing=True
-            self.request_exit()
+            try:
+                self.request_exit(path.split("/")[-1])
+            except Exception:
+                if b:
+                    with b.lock:
+                        b.managing=False
+                raise
             return {"exiting":True}
         if path=="/api/tray" and self.set_icon and type(data.get("enable")) is bool:
             if data["enable"]:
@@ -185,9 +224,35 @@ class Console:
             self.set_icon(data["enable"])
             return {}
         if not b:
-            raise ValueError("请先在助手窗口完成配对。")
+            raise ValueError("请先在连接与设置中完成配对。")
         if path=="/api/startup" and type(data.get("enable")) is bool:
             return {"startup":startup(data["enable"])}
+        if path=="/api/project":
+            folder=self.bot.ensure_project()
+            if folder!=self.bot.work:
+                raise ValueError("项目路径已变更。")
+            subprocess.Popen([self.bot.codex_path(),"app",str(folder)],cwd=folder,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+            return {}
+        if path=="/api/thread":
+            role=data.get("role")
+            with b.lock:
+                if data.get("cancel") is True:
+                    self.handoff=None
+                    return {}
+                if (b.managing or self.handoff or not isinstance(role,str)
+                    or role not in b.agents.roles or not (sid:=b.sid(role))):
+                    raise ValueError("请检查会话绑定或等待已有交接完成。")
+                if b.run_id:
+                    if data.get("wait") is not True or data.get("number")!=b.flow.seq:
+                        raise ValueError("任务状态已变更，请刷新后重试。")
+                    self.handoff=(role,sid,b.run_id)
+                    threading.Thread(target=self.deliver,args=(b,self.handoff),daemon=True).start()
+                    return {}
+                if b.server or data.get("wait"):
+                    raise ValueError("任务状态已变更，请刷新后重试。")
+                os.startfile("codex://threads/"+sid)
+            return {}
         if path=="/api/stop":
             with b.lock:
                 if type(data.get("number")) is not int or b.flow.seq!=data["number"] or not b.stop():
@@ -234,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in (("Content-Type",mime),("Content-Length",str(len(raw))),("Cache-Control","no-store"),
                     ("Referrer-Policy","no-referrer"),("X-Content-Type-Options","nosniff"),
                     ("Cross-Origin-Resource-Policy","same-origin"),
-                    ("Content-Security-Policy","default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")):
+                    ("Content-Security-Policy","default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")):
             self.send_header(k,v)
         self.end_headers()
         self.wfile.write(raw)
@@ -250,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (not self.valid_host() or self.headers.get_all("Origin")!=["http://"+self.server.host]
-            or not secrets.compare_digest(self.headers.get("Authorization","").encode(),self.server.auth)
+            or len(self.headers.get_all("Content-Length",[]))!=1
             or self.headers.get_content_type()!="application/json" or "Transfer-Encoding" in self.headers):
             # An unread POST body can reset the Windows socket before the 403 arrives.
             length=self.headers.get("Content-Length","")
@@ -267,7 +332,20 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,RecursionError):
             return self.respond(400,{"error":"请求格式错误。"})
         try:
-            result=self.server.console.handle(self.path,data)
+            access=self.server.access
+            key=digest(self.headers.get("Authorization",""))
+            if self.path in ("/api/access/status","/api/access/request","/api/access/windows"):
+                result=access.public(self.path,key,data)
+            elif not access.authorized(key):
+                return self.respond(403,{"error":"后台在线，请先授权此浏览器。"})
+            elif self.path=="/api/access/revoke":
+                result=access.revoke(key,data.get("id"))
+            elif self.path=="/api/access/decide" and type(data.get("allow")) is bool:
+                result=access.decide(data.get("id"),data["allow"],key)
+            else:
+                result=self.server.console.handle(self.path,data)
+                if self.path=="/api/state":
+                    result.update(access.view(key))
         except ValueError as err:
             msg=str(err) if type(err) is ValueError and str(err).endswith("。") else "请求无效。"
             return self.respond(409,{"error":msg})
@@ -278,17 +356,20 @@ class Handler(BaseHTTPRequestHandler):
 
 class WebServer(ThreadingHTTPServer):
     allow_reuse_address=False
-    def __init__(self,console):
-        super().__init__(("127.0.0.1",0),Handler)
+    def server_bind(self):
+        if os.name=="nt":
+            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
+
+    def __init__(self,console,*,port=PORT,confirm=None):
+        self.access=Access(console.bot.root,confirm)
+        super().__init__(("127.0.0.1",port),Handler)
         self.console=console
         self.host="127.0.0.1:"+str(self.server_port)
-        self.token=secrets.token_urlsafe(32)
-        self.auth=("Bearer "+self.token).encode()
         threading.Thread(target=self.serve_forever,args=(0.15,),daemon=True).start()
 
     def open(self):
-        # Fragments never reach HTTP handlers or access logs.
-        os.startfile("http://"+self.host+"/#"+self.token)
+        os.startfile("http://"+self.host+"/")
 
     def close(self):
         self.console.monitor.close()
