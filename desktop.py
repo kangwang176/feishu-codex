@@ -72,7 +72,7 @@ win = tk.Tk()
 win.withdraw()
 win.iconbitmap(default=str(tray.ICON))
 window_icons = tray.window_icons(win)
-win.title("飞书助手 · Feishu Codex 3.1 RC5")
+win.title("飞书助手 · Feishu Codex 3.1 RC6")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -144,8 +144,6 @@ def restore_window():
         if child.winfo_exists():
             child.deiconify()
     hidden_windows.clear()
-    if notification:
-        notification.hide()
     win.focus_force()
 
 def to_tray():
@@ -168,8 +166,18 @@ def install_tray():
     try:
         name=tray.CLASS+(".test."+str(os.getpid()) if smoke else "")
         notification=tray.Tray(restore_window,exit_app,name)
+        notification.show()
+        if not smoke:
+            win.after(3000,retry_tray)
     except OSError:
         notification=None
+
+def retry_tray():
+    if not closing and notification:
+        if not notification.visible:
+            notification.show()
+        win.after(15000,retry_tray)
+
 
 def close():
     global closing
@@ -216,7 +224,7 @@ with Image.open(tray.ICON.with_suffix(".png")) as artwork:
     logo_image=ImageTk.PhotoImage(artwork.resize((px(38),px(38)),Image.Resampling.LANCZOS))
 logo = tk.Label(header,image=logo_image,bd=0,highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
-text(header,"Feishu Codex  3.1 RC5",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC6",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -464,7 +472,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC5")
+    win.title("飞书助手 · Feishu Codex 3.1 RC6")
     win.focus_set()
 
 def show_flow():
@@ -495,7 +503,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC5")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC6")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -670,9 +678,17 @@ if smoke:
     assert len(window_icons)==2
     for kind,handle in enumerate(window_icons):
         assert tray.send_message(tray.get_parent(win.winfo_id()),0x7F,kind,0)==handle
-    install_tray()
+    with patch.object(tray.Tray,"show",autospec=True,side_effect=tray.Tray.show) as initial_show:
+        install_tray()
     if notification:
+        initial_show.assert_called_once_with(notification)
         assert notification.data.icon, "Failed to load the tray icon"
+        if notification.visible:
+            assert win.state()=="normal"
+            win.iconify()
+            win.update_idletasks()
+            assert notification.visible
+            win.deiconify()
         dialog=tk.Toplevel(win)
         dialog.attributes("-alpha",0)
         win.update_idletasks()
@@ -684,13 +700,13 @@ if smoke:
             win.update()
             notification.dispatch()
             win.update_idletasks()
-            assert win.state()=="normal" and dialog.state()=="normal" and not notification.visible
+            assert win.state()=="normal" and dialog.state()=="normal" and notification.visible
             to_tray()
             assert tray.restore_existing(notification.name)
             win.update()
             notification.dispatch()
             win.update_idletasks()
-            assert win.state()=="normal" and not notification.visible
+            assert win.state()=="normal" and notification.visible
             to_tray()
             with patch.object(tray,"track",return_value=2), patch.object(tray,"foreground"), \
                     patch.object(messagebox,"askyesno",return_value=False) as confirm:
@@ -699,7 +715,7 @@ if smoke:
                 notification.dispatch()
                 confirm.assert_called_once()
                 win.update_idletasks()
-                assert win.state()=="normal" and not notification.visible and not closing
+                assert win.state()=="normal" and notification.visible and not closing
             print("OK: Windows tray, restore and second launch signal")
         else:
             print("Windows notification area unavailable")
@@ -717,6 +733,7 @@ if smoke:
         assert not closing
         exit_button.invoke()
     assert closing
+    assert not notification or not notification.visible
     bot.bridge.stop.assert_called_once()
     bot.bridge.server.close.assert_called_once()
 else:

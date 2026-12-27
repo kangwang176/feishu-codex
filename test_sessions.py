@@ -68,6 +68,31 @@ class SessionTests(TestCase):
             self.assertIn("用法",self.bridge.bot.reply.call_args.args[1])
         self.server.turn.assert_not_called()
 
+    def test_partial_reservation_releases_before_wait_and_retries_blocker_first(self):
+        s=self.server
+        main,review=self.main.read_text(),self.review.read_text()
+        def ok(sid):
+            return self.resume("thread/resume",threadId=sid,excludeTurns=True)
+        s.rpc.side_effect=[ok(main),WriterBusy(),{"status":"unsubscribed"},ok(review),ok(main)]
+        def wait(delay):
+            self.assertFalse(s.reserved)
+            self.assertEqual(s.rpc.call_args.args[0],"thread/unsubscribe")
+            self.assertEqual(s.rpc.call_args.kwargs["threadId"],main)
+            s.turn.assert_not_called()
+            return False
+        with patch.object(self.bridge.stopped,"wait",side_effect=wait):
+            s.reserve([("主会话",self.main),("独立复核",self.review)],Mock(),self.bridge.stopped)
+        self.assertEqual([c.kwargs["threadId"] for c in s.rpc.call_args_list],
+                         [main,review,main,review,main])
+        self.assertEqual(s.reserved,{self.main:main,self.review:review})
+
+    def test_partial_unsubscribe_failure_aborts_before_generation(self):
+        s=self.server
+        s.rpc.side_effect=[self.resume("thread/resume",threadId=self.main.read_text(),excludeTurns=True),
+                           WriterBusy(),{"status":"notSubscribed"}]
+        self.assertEqual(self.execute("/team demo")["states"]["server"],"fail")
+        s.turn.assert_not_called()
+
     def test_late_role_busy_no_early_turns(self):
         s=self.server
         s.rpc.side_effect=[self.resume("thread/resume",threadId=self.main.read_text(),excludeTurns=True),WriterBusy()]

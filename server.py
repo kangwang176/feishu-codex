@@ -78,7 +78,7 @@ class Server:
             self.close()
             raise
 
-    arguments = ("-c","features.multi_agent=false")
+    arguments = ("-c","features.multi_agent=false","-c","thread_unload_delay_secs=0")
 
     def prepare_transport(self):
         pass
@@ -209,21 +209,45 @@ class Server:
         Only first-use base roles may be initialized lazily by ask().
         """
         self.reserve_deadline=time.monotonic()+WRITER_WAIT
-        for label,state in roles:
-            if stopped.is_set():
-                raise InterruptedError()
-            if not state.exists():
-                if "-agent-" in state.name or state.with_name(state.name+".bound").exists():
+        pending=list(roles)
+        original={state:state.read_text().strip() if state.exists() else None
+                  for _,state in pending}
+        while pending:
+            for i,(label,state) in enumerate(pending):
+                if stopped.is_set():
+                    raise InterruptedError()
+                if original[state] is None:
+                    if state.exists() or "-agent-" in state.name or state.with_name(state.name+".bound").exists():
+                        raise MissingRecord()
+                    continue
+                if not state.exists() or state.read_text().strip()!=original[state]:
                     raise MissingRecord()
-                continue
-            try:
-                sid=self.acquire(state,lambda msg:progress(label,msg),stopped,
-                                 deadline=self.reserve_deadline,existing=True)
-            except WriterBusy as err:
-                raise WriterBusy(label) from err
-            if sid in self.reserved.values():
-                raise MissingRecord()
-            self.reserved[state]=sid
+                try:
+                    sid=self.acquire(state,lambda msg:progress(label,msg),stopped,
+                                     deadline=self.reserve_deadline,existing=True)
+                except WriterBusy as err:
+                    if not self.reserved or time.monotonic()>=self.reserve_deadline:
+                        raise WriterBusy(label) from err
+                    # Never wait for another process while holding earlier writers.
+                    # Only unsubscribe our own connections, before any model turn.
+                    for held in self.reserved.values():
+                        result=self.rpc("thread/unsubscribe",threadId=held)
+                        if result.get("status")!="unsubscribed":
+                            raise RuntimeError("thread/unsubscribe")
+                    self.reserved.clear()
+                    pending.insert(0,pending.pop(i))
+                    remaining=self.reserve_deadline-time.monotonic()
+                    if remaining<=0:
+                        raise WriterBusy(label) from err
+                    progress(label,f"会话被占用，已退订本次预检的其他会话，剩余 {ceil(remaining)} 秒。可发 /stop 取消。")
+                    if stopped.wait(min(2,remaining)):
+                        raise InterruptedError()
+                    break
+                if sid!=original[state] or sid in self.reserved.values():
+                    raise MissingRecord()
+                self.reserved[state]=sid
+            else:
+                return
 
     def acquire(self,state,progress,stopped=None,*,manual=False,deadline=None,existing=False):
         stop=stopped if stopped is not None else threading.Event()
@@ -246,6 +270,8 @@ class Server:
                 try:
                     res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
                 except WriterBusy:
+                    if existing and self.reserved:
+                        raise
                     remaining=deadline-time.monotonic()
                     if remaining<=0:
                         raise

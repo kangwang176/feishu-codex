@@ -110,7 +110,8 @@ class Tray:
     def show(self):
         if not self.data.icon:
             return False
-        self.visible = bool(notify(NIM_ADD, self.data) or notify(NIM_MODIFY, self.data))
+        first, fallback = (NIM_MODIFY, NIM_ADD) if self.visible else (NIM_ADD, NIM_MODIFY)
+        self.visible = bool(notify(first, self.data) or notify(fallback, self.data))
         return self.visible
 
     def hide(self):
