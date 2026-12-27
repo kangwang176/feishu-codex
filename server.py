@@ -113,18 +113,28 @@ class Server:
             if not cursor:
                 return rows
 
-    def register_project(self):
+    def register_project(self,member=None):
         cursor=None
+        matches=[]
         while True:
             page=self.rpc("project/list",limit=100,cursor=cursor)
             for entry in page["data"]:
                 roots=entry["roots"]
                 if len(roots)==1 and Path(roots[0]["path"]).resolve()==self.folder:
-                    self.project_id=entry["id"]
-                    return entry
+                    matches.append(entry)
             cursor=page.get("nextCursor")
             if not cursor:
                 break
+        if matches:
+            entry=matches[0]
+            if member and len(matches)>1:
+                for candidate in matches:
+                    rows=self.rpc("thread/list",projectId=candidate["id"],limit=100,sourceKinds=[])["data"]
+                    if any(t["id"]==member for t in rows):
+                        entry=candidate
+                        break
+            self.project_id=entry["id"]
+            return entry
         entry=self.rpc("project/create",name="feishu-codex",roots=[{"path":str(self.folder)}],
                        idempotencyKey=str(uuid.uuid5(uuid.NAMESPACE_URL,"feishu-codex:"+str(self.folder).casefold())))["project"]
         if len(entry["roots"])!=1 or Path(entry["roots"][0]["path"]).resolve()!=self.folder:
@@ -146,7 +156,7 @@ class Server:
 
     def acquire(self,state,progress):
         if not self.project_id:
-            self.register_project()
+            self.register_project(state.read_text().strip() if state.exists() else None)
         opts=dict(cwd=str(self.folder),sandbox="read-only",approvalPolicy="on-request",
                   approvalsReviewer="user")
         missing=False
@@ -184,13 +194,13 @@ class Server:
         tmp.replace(state)
         return new
 
-    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None):
+    def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None):
         previous=state.read_text().strip() if state.exists() else None
         sid=self.acquire(state,progress)
         try:
             if stopped and stopped.is_set():
                 return "已停止"
-            answer=self.turn(sid,prompt,review,progress,stopped)
+            answer=self.turn(sid,prompt,review,progress,stopped,output_schema)
             if sid!=previous and state.name.startswith(".session-"):
                 name="独立复核" if state.name.endswith("-review") else "主会话"
                 try:
@@ -204,8 +214,9 @@ class Server:
             except (OSError,RuntimeError,queue.Empty):
                 self.close()
 
-    def turn(self,sid,prompt,review,progress,stopped):
-        turn=self.rpc("turn/start",threadId=sid,input=[{"type":"text","text":prompt}])
+    def turn(self,sid,prompt,review,progress,stopped,output_schema=None):
+        opts={"outputSchema":output_schema} if output_schema else {}
+        turn=self.rpc("turn/start",threadId=sid,input=[{"type":"text","text":prompt}],**opts)
         tid=turn["turn"]["id"]
         self.active=(sid,tid)
         answer=[]

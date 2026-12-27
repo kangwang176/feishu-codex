@@ -3,12 +3,13 @@ from collections import deque
 from copy import deepcopy
 from threading import RLock
 from time import monotonic, strftime
+from exchange import LABEL, ROLE
 
 NODES = {
     "in": ("飞书私聊", "核对绑定身份，接收单聊文字并识别任务类型。"),
     "server": ("本机服务", "校验回复权限，在选定目录启动或复用 Codex App Server。"),
     "main": ("主会话", "接收原问题，生成答案。双会话模式下将初稿交给复核会话。"),
-    "review": ("独立复核", "阅读原问题和初稿，独立检查并给出修正建议。"),
+    "review": ("独立复核", "向主会话回传通过、修改或决策卡。修订稿最多再复核一次。"),
     "gate": ("飞书审批", "仅允许绑定人作出一次决定。超过 120 秒未响应将拒绝。拒绝单项操作后任务可能继续。"),
     "out": ("结果回传", "通过飞书回复原消息。长回复分段发送，全部发送成功才标记完成。"),
 }
@@ -30,15 +31,31 @@ class Pipeline:
                 mode = "审批演练"
                 route += ["gate"]
             else:
-                mode = "双会话" if text.startswith("/team ") else "单会话"
+                mode = "双会话" if text.startswith(("/team ","/team! ")) else "单会话"
                 route += ["server", "main"]
                 if mode == "双会话":
                     route += ["review"]
             route += ["out"]
             self.runs.appendleft(dict(number=self.seq, mode=mode, clock=strftime("%H:%M:%S"),
-                start=monotonic(), end=None, current=None, route=route, events=[], edges=[],
+                start=monotonic(), end=None, current=None, route=route, events=[], edges=[],cards=[],
                 states={k: "next" if k in route else "idle" for k in NODES}))
             self.step("in", "已接收绑定用户的消息")
+
+    def handoff(self,packet):
+        with self.lock:
+            row=self.runs[0]
+            sender=packet["sender"]
+            route=ROLE[sender]+" → "+ROLE[packet["recipient"]]
+            label=LABEL[packet["kind"]]
+            row["cards"].append((strftime("%H:%M:%S"),route,label))
+            self.step(sender,"发出"+label+"卡")
+
+    def card_summary(self):
+        row=self.read()
+        if not row:
+            return "尚无任务。"
+        lines=[f"{t}   {route} · {label}" for t,route,label in row["cards"]]
+        return f'任务 #{row["number"]}  ·  {row["mode"]}\n'+("\n".join(lines) or "尚无卡片交接。")
 
     def step(self, key, message, state="run"):
         with self.lock:

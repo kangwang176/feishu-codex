@@ -10,7 +10,7 @@ MINT, SKY, GOLD, RED = "#62E4C3","#7DBEFF","#F9C573","#FF908E"
 COLOR = dict(idle="#8498B3", next=MUTED, run=SKY, wait=GOLD, done=MINT, fail=RED, stop=GOLD, skip="#8498B3")
 VIEWS = ("任务交付","审批链路","平台支持","实时任务")
 ROUTES = (
-    (("in","server"),("server","main"),("main","review"),("review","out"),("main","out")),
+    (("in","server"),("server","main"),("main","review"),("review","main"),("review","out"),("main","out")),
     (("main","gate"),("review","gate"),("in","gate"),("gate","out")),
     (("in","server"),("server","main"),("server","review"),("main","out"),("review","out")),
 )
@@ -19,7 +19,7 @@ POS = (
     dict(main=(.18,.21),review=(.82,.21),gate=(.5,.52),out=(.82,.81),**{"in":(.18,.81)}),
     dict(server=(.36,.5),main=(.63,.24),review=(.63,.76),out=(.88,.5),**{"in":(.12,.5)}),
 )
-HELP = ("直发走主会话，/team 增加独立复核。虚线代表可选路径。",
+HELP = ("双向箭头表示发出草稿、返回意见。虚线代表可选路径。",
         "主会话和复核均可请求审批。/card 单独演练，不执行命令。",
         "两条会话共用本机服务和项目目录。此图表示依赖关系。",
         "只展示本次任务实际经过的节点和连线。选择节点可查看交接记录。")
@@ -67,7 +67,8 @@ class Topology:
         foot.pack(side="bottom",fill="x")
         for name,color in [("进行中",SKY),("待批准",GOLD),("完成",MINT),("失败",RED)]:
             self.label(foot,"●  "+name,12,color).pack(side="left",padx=(0,u(16)))
-        self.label(foot,"本次运行 · 最近 20 条任务",12,MUTED).pack(side="right")
+        tk.Button(foot,text="查看协作卡片",command=self.show_cards,relief="flat",bg=PANEL,
+                  fg=MINT,bd=0,font=self.font(13,True),cursor="hand2",padx=u(12),pady=u(5)).pack(side="right")
         main=tk.Frame(w,bg=BG,padx=u(22))
         main.pack(fill="both",expand=True)
         side=tk.Frame(main,bg=PANEL,width=u(276),padx=u(17),pady=u(17))
@@ -115,6 +116,24 @@ class Topology:
             row=self.trace.read(self.number)
             if self.trace is self.bridge.flow and row and row["end"] is None and row["number"]==self.shown:
                 self.bridge.stop()
+
+    def show_cards(self):
+        row=self.trace.read(self.number)
+        if not row or not row["cards"]:
+            from tkinter import messagebox
+            messagebox.showinfo("协作卡片","这条任务还没有卡片交接。请在飞书发送 /team 问题。",parent=self.win)
+            return
+        window=tk.Toplevel(self.win)
+        window.configure(bg=BG,padx=self.u(20),pady=self.u(16))
+        window.title(f'协作卡片 · 任务 #{row["number"]}')
+        self.label(window,f'任务 #{row["number"]}  ·  交接记录',17,INK,True).pack(anchor="w")
+        for stamp,route,label in row["cards"]:
+            band=tk.Frame(window,bg=PANEL,padx=self.u(15),pady=self.u(12))
+            band.pack(fill="x",pady=(self.u(10),0))
+            self.label(band,stamp,12,MUTED).pack(side="left")
+            self.label(band,route,14,INK).pack(side="left",padx=self.u(20))
+            self.label(band,label,14,GOLD if label in ("退回修改","请本人决定") else MINT,True).pack(side="right")
+        self.label(window,"当前快照 · 完整内容请在助手的聊天记录中查看",12,MUTED).pack(anchor="w",pady=(self.u(12),0))
 
     def tick(self):
         if self.trace is not self.bridge.flow:

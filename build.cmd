@@ -5,6 +5,7 @@ if not exist .venv\Scripts\python.exe (
   uv venv --python 3.12 .venv || exit /b 1
 )
 uv pip install --python .venv\Scripts\python.exe lark-oapi==1.10.0 pyinstaller==6.22.3 || exit /b 1
+.venv\Scripts\python.exe -X utf8 -m unittest test_exchange || exit /b 1
 .venv\Scripts\python.exe -X utf8 desktop.py --self-test || exit /b 1
 if not defined FEISHU_DIST set "FEISHU_DIST=dist\v2"
 .venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --noupx --name FeishuCodex --distpath "%FEISHU_DIST%" --hidden-import websockets.asyncio.client --hidden-import websockets.legacy.client --log-level WARN desktop.py

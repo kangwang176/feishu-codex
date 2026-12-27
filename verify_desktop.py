@@ -103,13 +103,16 @@ def verify():
             assert not bridge.approval("mock",{"method":"item/fileChange/requestApproval"})
             from types import SimpleNamespace
             class FakeServer:
-                def ask(self,msg,state,review,progress,stopped):
+                def ask(self,msg,state,review,progress,stopped,schema):
                     progress("思考中")
-                    if not state.name.endswith("-review"):
+                    if schema is None:
                         assert review({"command":"echo test"})
                         return "initial"
+                    if not state.name.endswith("-review"):
+                        assert "checked" in msg and not review({"command":"echo test"})
+                        return '{"kind":"ack","text":"received"}'
                     assert "initial" in msg
-                    return "checked"
+                    return '{"kind":"pass","text":"checked"}'
             bridge.send_card=approve
             bridge.engine=FakeServer
             bridge.prefix=Path(folder)/"sample"
@@ -117,7 +120,8 @@ def verify():
             bridge.execute("mock","/team test")
             row=bridge.flow.read()
             assert row["edges"]==[("in","server"),("server","main"),("main","gate"),
-                                  ("gate","main"),("main","review"),("review","out")]
+                                  ("gate","main"),("main","review"),("review","main"),("main","out")]
+            assert [item[2] for item in row["cards"]]==["初稿","通过"]
             assert set(row["states"].values())=={"done"}
             assert "echo test" not in str(row) and "initial" not in str(row)
             bridge.flow.begin("test")
