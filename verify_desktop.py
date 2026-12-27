@@ -17,7 +17,10 @@ def verify():
             bot.app, bot.pin = app, secrets.token_hex(8)
             bot.client = None
             bot.check_reply_auth = lambda client: None
-            bot.ask = lambda text, state: calls.append(text) or "answer"
+            import threading
+            from bridge import Bridge
+            old_submit=Bridge.submit
+            Bridge.submit=lambda self, mid, text:calls.extend([text,mid])
             bot.reply = lambda mid, answer: calls.append(mid)
             bot.notify = lambda event: None
             class Messages:
@@ -43,6 +46,25 @@ def verify():
             simulate([("other","bad",old_pin),("other","bad","hello"),
                       (uid,"good","hello")],settings[2])
             assert calls == ["ok","hello","good"]
+            bridge=bot.bridge
+            def approve(mid,data):
+                ticket=data["elements"][1]["actions"][0]["value"]
+                bridge.callback("wrong",ticket)
+                assert not bridge.pending["event"].is_set()
+                bridge.callback(uid,ticket)
+                assert bridge.pending["allow"]
+                bridge.callback(uid,dict(ticket,choice="no"))
+                assert bridge.pending["allow"]
+            bridge.send_card=approve
+            assert bridge.approval("mock")
+            assert bridge.pending is None
+            def reject(mid,data):
+                ticket=data["elements"][1]["actions"][1]["value"]
+                bridge.callback(uid,ticket)
+                assert bridge.pending["event"].is_set() and not bridge.pending["allow"]
+            bridge.send_card=reject
+            assert not bridge.approval("mock")
+            assert not bridge.approval("mock",{"method":"item/fileChange/requestApproval"})
             path.write_bytes(path.read_bytes()[:12])
             try:
                 vault.load(path)
@@ -51,7 +73,8 @@ def verify():
             else:
                 raise AssertionError("Damaged profile accepted")
         finally:
-            for name in ("app","pin","ask","reply","notify","jobs","client","check_reply_auth"):
+            Bridge.submit=old_submit
+            for name in ("app","pin","bridge","reply","notify","jobs","client","check_reply_auth"):
                 if name in original:
                     setattr(bot,name,original[name])
                 else:

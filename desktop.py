@@ -22,7 +22,7 @@ bot.notify = events.put
 smoke = sys.argv[1:] == ["--self-test"]
 
 def dispatcher():
-    return bot.lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(bot.receive).build()
+    return bot.dispatcher()
 
 def run(app, secret, owner):
     try:
@@ -62,7 +62,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex")
+win.title("飞书助手 · Feishu Codex 2.0")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -122,6 +122,10 @@ def clear_pin():
 
 def close():
     clear_pin()
+    if bot.bridge:
+        bot.bridge.stop()
+        if bot.bridge.server:
+            bot.bridge.server.close()
     win.destroy()
 
 def reset():
@@ -144,7 +148,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex",14,white,True).pack(side="left")
+text(header,"Feishu Codex  2.0",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(win,paper,22,14)
@@ -242,8 +246,79 @@ home_title=line(home,"可以开始对话了",16,navy,True)
 identity=line(home,"",10,muted,gap=4)
 info=box(home,"#EFF8F5",14,12)
 info.pack(fill="x",pady=px(15))
-line(info,"打开手机飞书，私聊你的机器人",11,green,True)
-line(info,"试着发「记住暗号青山」，等它回复后再问「暗号是什么？」",10,navy,gap=5)
+project_label=line(info,"默认项目 · work",11,green,True)
+line(info,"飞书发送 /team 问题 进行双会话复核。发送 /status 查看进度，/stop 停止，/card 测试审批。",10,navy,gap=5)
+def choose():
+    from tkinter.filedialog import askdirectory
+    if bot.bridge:
+        dest=askdirectory(parent=win,mustexist=True,title="选择项目（允许 Codex 阅读项目文件）")
+        if dest and not bot.bridge.change(dest):
+            messagebox.showinfo("无法切换","请先等待当前任务结束。")
+
+def open_thread(role="main"):
+    sid=bot.bridge.sid(role) if bot.bridge else ""
+    if sid:
+        try:
+            os.startfile("codex://threads/"+sid)
+            return
+        except OSError:
+            pass
+    messagebox.showinfo("打开会话","没有可用的桌面链接。可在「聊天记录」查看已有消息。")
+
+def history():
+    if not bot.bridge:
+        return
+    from tkinter.scrolledtext import ScrolledText
+    window=tk.Toplevel(win)
+    window.title("聊天记录 · "+bot.bridge.folder.name)
+    bar=box(window,paper,12,8)
+    bar.pack(fill="x")
+    log=ScrolledText(window,font=(font,10),bg=white,fg=navy,wrap="word",
+                     height=22,width=72,padx=16,pady=10,bd=0)
+    log.pack(expand=True,fill="both")
+    log.tag_configure("actor",foreground=blue,font=(font,10,"bold"))
+    role=tk.StringVar(value="main")
+    def load():
+        selected=role.get()
+        sid=bot.bridge.sid(selected)
+        log.configure(state="normal")
+        log.delete("1.0","end")
+        log.insert("end","正在读取…" if sid else "本项目还没有这类消息。")
+        log.configure(state="disabled")
+        if not sid:
+            return
+        results=queue.Queue()
+        def fetch():
+            try:
+                results.put(bot.bridge.engine().history(sid))
+            except Exception:
+                results.put([("提示","读取失败，请检查 Codex 版本或稍后重试。")])
+        def draw():
+            if not window.winfo_exists() or role.get()!=selected:
+                return
+            if results.empty():
+                window.after(150,draw)
+                return
+            log.configure(state="normal")
+            log.delete("1.0","end")
+            for name,msg in results.get():
+                log.insert("end",name+"\n","actor")
+                log.insert("end",msg+"\n\n")
+            log.configure(state="disabled")
+            log.see("end")
+        threading.Thread(target=fetch,daemon=True).start()
+        draw()
+    for name,value in [("主会话","main"),("复核会话","review")]:
+        tk.Radiobutton(bar,text=name,variable=role,value=value,command=load,bg=paper).pack(side="left")
+    link(bar,"刷新",load).pack(side="left")
+    link(bar,"在 Codex 中打开",lambda:open_thread(role.get())).pack(side="right")
+    load()
+
+controls=box(home)
+controls.pack(fill="x")
+for title,action in [("聊天记录",history),("在 Codex 中打开",open_thread),("切换项目",choose),
+                     ("停止任务",lambda:bot.bridge and bot.bridge.stop())]:
+    link(controls,title,action).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
 line(home,"请保持电脑联网且不休眠。关闭窗口后机器人下线。",9,muted,gap=12)
 button(home,"最小化，保持运行",win.iconify,True).pack(fill="x",pady=(px(14),0))
@@ -317,7 +392,9 @@ def update(event):
 def poll():
     while not events.empty():
         update(events.get_nowait())
-    win.after(160,poll)
+    if bot.bridge:
+        project_label.configure(text=bot.bridge.folder.name+"  ·  "+bot.bridge.phase)
+    win.after(400,poll)
 
 show(0)
 if smoke:

@@ -1,5 +1,7 @@
 .venv/
 .session-*
+.project-*
+*.dpapi
 work/
 __pycache__/
 build/

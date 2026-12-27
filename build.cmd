@@ -6,6 +6,6 @@ if not exist .venv\Scripts\python.exe (
 )
 uv pip install --python .venv\Scripts\python.exe lark-oapi==1.10.0 pyinstaller==6.22.3 || exit /b 1
 .venv\Scripts\python.exe -X utf8 desktop.py --self-test || exit /b 1
-.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --noupx --name FeishuCodex --hidden-import websockets.asyncio.client --hidden-import websockets.legacy.client --log-level WARN desktop.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --noupx --name FeishuCodex --distpath dist\v2 --hidden-import websockets.asyncio.client --hidden-import websockets.legacy.client --log-level WARN desktop.py
 if errorlevel 1 exit /b 1
-echo Built dist\FeishuCodex.exe
+echo Built dist\v2\FeishuCodex.exe

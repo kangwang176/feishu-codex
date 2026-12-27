@@ -46,30 +46,23 @@ def safe_log(record):
 
 sdk_logger.addFilter(safe_log)
 
-def ask(prompt, state):
-    cmd = [codex_path(), "exec", "--sandbox", "read-only",
-           "--skip-git-repo-check", "--json"]
-    sid = state.read_text().strip() if state.exists() else None
-    if sid:
-        cmd += ["resume", str(uuid.UUID(sid))]
-    p = subprocess.run(cmd + ["-"], cwd=work, capture_output=True, timeout=240,
-                       creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
-                       input=("仅做文字问答，不调用工具，不读取文件。\n" + prompt).encode())
-    answer = ""
-    for line in p.stdout.splitlines():
-        event = json.loads(line)
-        if event["type"] == "thread.started":
-            current = str(uuid.UUID(event["thread_id"]))
-            if sid and current != sid:
-                raise ValueError("session mismatch")
-            state.write_text(current)
-        if event["type"] == "item.completed":
-            item = event["item"]
-            if item["type"] == "agent_message" and item.get("phase") in (None, "final_answer"):
-                answer = item["text"]
-    if p.returncode or not answer:
-        raise RuntimeError("Codex failed")
-    return answer
+from bridge import Bridge, feedback
+from server import Server
+bridge = None
+
+def on_card(data):
+    try:
+        ev = data.event
+        if bridge:
+            return bridge.callback(ev.operator.open_id,ev.action.value or {})
+    except Exception:
+        pass
+    return feedback("操作无效，请检查配对")
+
+def dispatcher():
+    return (lark.EventDispatcherHandler.builder("", "")
+            .register_p2_im_message_receive_v1(receive)
+            .register_p2_card_action_trigger(on_card).build())
 
 def reply(mid, text):
     for i in range(0,len(text),2400):
@@ -95,6 +88,8 @@ def receive(data):
         jobs.put((uid, m.message_id, json.loads(m.content)["text"].strip()))
 
 def worker(owner=None, bind=None):
+    global bridge
+    bridge = Bridge(sys.modules[__name__],owner) if owner else None
     while True:
         uid, mid, text = jobs.get()
         try:
@@ -106,20 +101,11 @@ def worker(owner=None, bind=None):
                         notify("save_error")
                         continue
                 owner = uid
+                bridge = Bridge(sys.modules[__name__],uid)
                 notify("paired")
                 reply(mid, "配对成功，可以开始对话。")
             elif owner == uid and text and text != pin:
-                check_reply_auth(client)
-                state = root / (".session-" + uuid.uuid5(uuid.NAMESPACE_URL, app + uid).hex)
-                try:
-                    notify("busy")
-                    answer = ask(text, state)
-                    notify("paired")
-                except Exception as err:
-                    notify("failed")
-                    print("Codex", type(err).__name__)
-                    answer = "本次无法获取回复，请在电脑上检查 Codex 登录和网络。"
-                reply(mid, answer)
+                bridge.submit(mid,text)
         except ObtainAccessTokenException as err:
             notify(auth_status(err))
             print("Feishu token error",err.code)
@@ -128,7 +114,7 @@ def worker(owner=None, bind=None):
             print("处理失败", type(err).__name__)
 
 def check(live=False):
-    handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
+    handler = dispatcher()
     assert handler is not None
     exe = codex_path()
     if not exe:
@@ -141,10 +127,15 @@ def check(live=False):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "test"
             word = secrets.token_hex(6)
-            ask("记住暗号 " + word + "，仅回复 OK。", state)
-            if word not in ask("上轮的暗号是什么？仅回复暗号。", state):
-                raise SystemExit("Session resume failed")
-            print("OK: two-turn Codex session")
+            engine=Server(exe,work)
+            try:
+                engine.ask("记住暗号 "+word+"，仅回复 OK，不调用工具。",state)
+                if word not in engine.ask("上轮的暗号是什么？仅回复暗号，不调用工具。",state):
+                    raise SystemExit("Session resume failed")
+                assert len(engine.history(state.read_text())) >= 4
+                print("OK: App Server + resume + history")
+            finally:
+                engine.close()
 
 if __name__ == "__main__":
     if sys.argv[1:] in (["--check"], ["--smoke"]):
@@ -161,7 +152,7 @@ if __name__ == "__main__":
         check_reply_auth(client)
     except ObtainAccessTokenException as err:
         raise SystemExit(f"Feishu token error {err.code}. See README.md") from None
-    handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(receive).build()
+    handler = dispatcher()
     pin = secrets.token_hex(8)
     print("仅发给自己的飞书机器人，切勿粘贴到其他聊天或截图中。配对码", pin)
     threading.Thread(target=worker, daemon=True).start()

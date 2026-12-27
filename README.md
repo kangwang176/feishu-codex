@@ -1,6 +1,16 @@
-# Feishu Codex · Windows 飞书助手
+# Feishu Codex 2.0 · Windows 飞书助手
 
-在手机飞书里私聊机器人，由你自己的 Windows 电脑运行 Codex 并回复。仅支持单人文字问答。电脑需要开机、联网且不休眠。无需公网服务器、独立 API Key 或 Sub2API。
+在飞书私聊机器人，由自己的 Windows 电脑运行 Codex App Server。支持单人私聊、双会话复核和卡片审批。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。
+
+## 从 1.0 升级和验收
+
+1. 等旧任务结束，关闭旧版，双击新版。沿用原 Windows 用户、绑定和默认项目会话。按第 3 节第 4 步配置卡片回调，并发布新版本。已有绑定无需再发配对码。
+2. 私聊发 `/card`，点「拒绝」。再发一次，点「允许一次」。两次应收到不同结果。测试不执行命令。按钮无响应时检查回调、已发布版本和是否有多个实例。
+3. 发 `/team 判断 17×19=323 是否正确，并写出验算过程`。应分别看到主会话和独立复核。两个持久线程共用项目目录，程序把原问题和初稿交给复核线程。每次至少用两轮额度。普通消息只走主会话。当前没有自动拆单、并行写文件或原生子任务树。
+4. 任务期间发 `/status`，点击停止或发 `/stop`。停止不会撤销已完成的操作。每次只接一个任务，忙时新问题不会排队。发 `/help` 查看指令。
+5. 在助手点「聊天记录」，切换主会话和复核会话，点「刷新」。关掉助手再开，验证普通消息能够续聊。切换项目后单独保存会话，切回原目录可继续原对话。
+
+默认只读，Codex 请求命令或文件审批时才弹卡。仅绑定人可操作，每张卡最多生效一次，120 秒过期，发卡失败或无法展示完整内容时拒绝。审批可能允许操作超出只读范围。核对命令、路径和修改内容后再同意。只选择可信项目，避免让敏感内容进入消息。
 
 ## 第一次使用
 
@@ -22,17 +32,7 @@
 
 ## 在 Windows 查看飞书会话
 
-桌面助手使用 `codex exec`，聊天保存在本机 Codex 会话中。桌面应用侧栏不一定列出这些自动化会话。先等机器人回复完成，再在 PowerShell 运行以下命令恢复最近一次使用的助手会话。如果曾切换绑定，请核对打开的记录属于预期账号。不要同时从两个入口发送消息。
-
-```powershell
-$folder = Join-Path $env:LOCALAPPDATA 'FeishuCodex'
-$state = Get-ChildItem -LiteralPath $folder -Force -File -Filter '.session-*' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($state) {
-    $sid = [guid](Get-Content -LiteralPath $state.FullName -Raw).Trim()
-    codex resume --sandbox read-only -C (Join-Path $folder 'work') $sid
-}
-```
+助手通过本机 App Server 读取对话。点「聊天记录」选择会话，再点「在 Codex 中打开」。此功能依赖 Codex 桌面端注册的链接和相同的本地会话目录，侧栏不保证自动列出。打不开时直接在助手阅读。避免两端同时操作同一会话。默认目录为 `%LOCALAPPDATA%\FeishuCodex\work`。脚本版在仓库下另存状态。
 
 ## 交给 Codex 安装
 
@@ -42,13 +42,13 @@ if ($state) {
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
-在项目目录打开 PowerShell。打包使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\FeishuCodex.exe`。开发者可运行 `.\dist\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。
+在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v2\FeishuCodex.exe`。运行 `.\dist\v2\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
 
 脚本会查找 uv，缺失时尝试用 WinGet 安装。随后建立独立 Python 3.12 环境，安装飞书 SDK，检查 Codex 版本、登录和 SDK。看到 `OK: Codex CLI + login + Feishu SDK` 即通过。若没有 WinGet，可先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，重开终端后重试。
 
 - 缺少 Codex CLI 时，已有 Node.js 和 npm 的电脑可运行 `npm install -g @openai/codex`。
 - 未登录时在自己的终端运行 `codex login`，选择 ChatGPT，完成后重跑安装脚本。
-- 可选测试会使用两轮订阅额度，创建独立测试会话。看到 `OK: two-turn Codex session` 表示能续聊。
+- 可选测试会使用两轮订阅额度，创建独立测试会话。看到 `OK: App Server + resume + history` 表示能续聊。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 bot.py --smoke
@@ -79,6 +79,7 @@ if ($state) {
 1. 打开「凭证与基础信息」。使用 EXE 时直接点「连接飞书」，等到「手机配对」页面，跳至本节第 3 步。仅脚本用户在自己电脑上双击 `start.cmd`，或在交互式 PowerShell 运行 `.\start.cmd`。它会复查环境。
 2. 依次输入该应用的 App ID 和 App Secret，每次按回车。密钥输入不回显。不要将密钥发给 Codex、写进源码或发截图。终端出现一次性配对码后，继续等到 `Feishu connected`。仅有配对码还不能证明已连接。
 3. 保持窗口运行，在「事件与回调 → 事件配置」选择「使用长连接接收事件」并保存。点击「添加事件」，搜索「接收消息」或 `im.message.receive_v1`，勾选并确认。无需填写公网 URL。
+4. 在「事件与回调 → 回调配置」选择长连接并保存，添加「卡片回传交互」`card.action.trigger`。事件与回调要分别配置。
 
 ## 4 · 发布与验收
 
