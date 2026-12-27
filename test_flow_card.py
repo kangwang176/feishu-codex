@@ -156,6 +156,32 @@ class DashboardTest(TestCase):
             launch.assert_called_once_with("m",background=True)
         self.assertIsNone(self.b.flow.read())
 
+    def test_idle_roster_refreshes_without_creating_tasks(self):
+        self.b.agents.members={"研究员":{"duty":"私有职责"},"风控员":{}}
+        self.panel.update(self.token,"id")
+        key=self.upload.call_args.args[1]
+        self.assertEqual(list(dict(key[1])),["main","研究员","风控员","review"])
+        self.assertNotIn("私有职责",repr(key))
+        nodes=self.click(self.panel.snapshot(),"nodes")
+        self.assertIn("研究员  ·  待命",str(self.click(nodes,"研究员")))
+        self.assertIsNone(self.b.flow.read())
+        del self.b.agents.members["研究员"]
+        self.panel.update(self.token,"id")
+        self.assertNotIn("研究员",repr(self.upload.call_args.args[1]))
+        self.assertNotIn("研究员",str(self.panel.snapshot()))
+
+    def test_reopen_after_single_task_shows_full_roster(self):
+        self.b.agents.members={"研究员":{}}
+        self.begin("普通问题")
+        self.panel.open("during")
+        self.assertEqual(self.upload.call_args.args[1][0],"单会话")
+        self.b.flow.finish("done","ok")
+        self.assertIn("已完成",str(self.panel.snapshot()))
+        self.panel.open("after")
+        self.assertEqual(self.upload.call_args.args[1],graph_key(None,["研究员"]))
+        self.assertIn("等待任务",str(self.panel.snapshot()))
+        self.assertIsNotNone(self.b.flow.read()["end"])
+
     def test_mobile_overview(self):
         from io import BytesIO
         from PIL import Image

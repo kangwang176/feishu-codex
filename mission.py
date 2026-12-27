@@ -23,9 +23,13 @@ def font(size, bold):
     raise OSError("Missing Chinese font")
 
 
-def graph_key(row):
+def idle_states(members):
+    return dict.fromkeys(("main",*members,"review"),"idle")
+
+
+def graph_key(row, members=()):
     if not row:
-        return ("预览", (), (), None)
+        return ("预览", tuple(idle_states(members).items()), (), None)
     return (row["mode"], tuple(row["states"].items()), tuple(row["edges"]), row.get("last_edge"))
 
 

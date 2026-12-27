@@ -7,7 +7,7 @@ from time import monotonic, sleep
 
 from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
 from pipeline import NODES, STATES, node_info
-from mission import graph_key, upload
+from mission import graph_key, idle_states, upload
 
 THEME = dict(done="green", wait="orange", fail="red", stop="grey")
 
@@ -28,8 +28,8 @@ def fingerprint(data):
     return sha256(json.dumps(data,ensure_ascii=False).encode()).digest()
 
 
-def render(row, token, focus="", run="", pending=None, stopping=False, image_key=None, error=""):
-    states = row["states"] if row else dict.fromkeys(NODES, "idle")
+def render(row, token, focus="", run="", pending=None, stopping=False, image_key=None, error="", members=()):
+    states = row["states"] if row else idle_states(members)
     current = row["current"] if row else None
     state = states.get(current, "idle")
     active = bool(run and row and row["end"] is None and not stopping)
@@ -56,9 +56,12 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
                          alt=dict(tag="plain_text",content="协作拓扑 · "+top.splitlines()[0])))
     elif error:
         body.append(plain(error))
+    if not row and not image_key:
+        body.append(plain(" → ".join(node_info(k)[0] for k in states)))
     body.append(plain(top))
     if focus in states:
-        lines = [node_info(focus)[0]+"  ·  "+STATES[states[focus]],node_info(focus)[1]]
+        label = STATES[states[focus]] if row else "待命"
+        lines = [node_info(focus)[0]+"  ·  "+label,node_info(focus)[1]]
         for name, keys in (("接收自",[a for a,b in edges if b==focus]),
                            ("交给",[b for a,b in edges if a==focus])):
             if keys:
@@ -98,8 +101,15 @@ class FlowCard:
         self.until = 0
         self.last = None
         self.images = {}
+        self.previous = None
         self.retry_at = 0
         self.error = ""
+
+    def current_row(self):
+        # Keep the result on its live card. A fresh idle card starts with the roster.
+        row=self.bridge.flow.read()
+        if row and row["number"]!=self.previous:
+            return row
 
     def snapshot(self):
         b = self.bridge
@@ -114,11 +124,12 @@ class FlowCard:
                 return dict(original,config=dict(original["config"],update_multi=True,enable_forward=False),
                             elements=original["elements"]+[buttons(back)])
             self.focus = ""
-        row=b.flow.read()
+        row=self.current_row()
+        members=tuple(b.agents.members)
         if row and row["end"] is None:
             row["elapsed"]=max(row.get("elapsed",0),int(monotonic()-row["start"])//15*15)
         return render(row,self.token,self.focus,b.run_id,p,b.stopped.is_set(),
-                      self.images.get(graph_key(row)),self.error)
+                      self.images.get(graph_key(row,members)),self.error,members)
 
     def prepare(self,token):
         """Render and upload outside both the message queue and the callback lock."""
@@ -126,7 +137,7 @@ class FlowCard:
         with b.lock:
             if token!=self.token or monotonic()>=self.until:
                 return
-            key=graph_key(b.flow.read())
+            key=graph_key(self.current_row(),b.agents.members)
             if key in self.images or monotonic()<self.retry_at or self.focus=="preview":
                 return
         try:
@@ -148,6 +159,8 @@ class FlowCard:
 
     def open(self,mid,background=False):
         with self.bridge.lock:
+            row=self.bridge.flow.read()
+            self.previous=row["number"] if row and row["end"] is not None else None
             self.token = token = secrets.token_urlsafe(16)
             self.focus = self.error = ""
             self.retry_at = 0
