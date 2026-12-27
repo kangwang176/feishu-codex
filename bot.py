@@ -6,10 +6,23 @@ from lark_oapi.core.token.manager import TokenManager
 from lark_oapi.core.exception import ObtainAccessTokenException
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
-root = (Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
-        if getattr(sys, "frozen", False) else Path(__file__).resolve().parent)
-work = root / "work"
-work.mkdir(parents=True, exist_ok=True)
+from project import ensure_project, project_folder
+
+root = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
+work = project_folder()
+
+def prepare_project():
+    global work
+    work = ensure_project()
+    root.mkdir(parents=True, exist_ok=True)
+    return work
+
+def register_project():
+    server=Server(codex_path(),work)
+    try:
+        return server.register_project()
+    finally:
+        server.close()
 jobs = queue.Queue()
 seen = set()
 notify = lambda status: None
@@ -123,6 +136,7 @@ def check(live=False):
     subprocess.run([exe, "--version"], check=True, timeout=30)
     if subprocess.run([exe,"login","status"], timeout=30).returncode:
         raise SystemExit("Run codex login, then retry.")
+    register_project()
     print("OK: Codex CLI + login + Feishu SDK (offline check only)")
     if live:
         with tempfile.TemporaryDirectory() as folder:
@@ -139,11 +153,16 @@ def check(live=False):
                 engine.close()
 
 if __name__ == "__main__":
+    try:
+        print("Codex project:",prepare_project())
+    except OSError:
+        raise SystemExit("无法使用固定项目目录，请检查磁盘和权限："+str(project_folder()))
     if sys.argv[1:] in (["--check"], ["--smoke"]):
         check("--smoke" in sys.argv)
         sys.exit(0)
     if not sys.stdin.isatty():
         raise SystemExit("Please run start.cmd in an interactive terminal.")
+    register_project()
     app = input("App ID: ").strip()
     secret = getpass.getpass("App Secret (hidden): ").strip()
     if not app or not secret:

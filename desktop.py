@@ -37,6 +37,11 @@ def run(app, secret, owner):
         if result.returncode:
             events.put("login")
             return
+        try:
+            bot.register_project()
+        except Exception:
+            events.put("project_error")
+            return
         bot.app, bot.pin = app, "" if owner else secrets.token_hex(8)
         bot.client = bot.lark.Client.builder().app_id(app).app_secret(secret).timeout(15).build()
         events.put("checking")
@@ -247,14 +252,20 @@ home_title=line(home,"可以开始对话了",16,navy,True)
 identity=line(home,"",10,muted,gap=4)
 info=box(home,"#EFF8F5",14,12)
 info.pack(fill="x",pady=px(15))
-project_label=line(info,"默认项目 · work",11,green,True)
+project_label=line(info,"feishu-codex",11,green,True)
+project_path=line(info,"",9,muted,gap=3)
 line(info,"飞书发送 /team 问题 进行双会话复核。发送 /status 查看进度，/stop 停止，/card 测试审批。",10,navy,gap=5)
-def choose():
-    from tkinter.filedialog import askdirectory
-    if bot.bridge:
-        dest=askdirectory(parent=win,mustexist=True,title="选择项目（允许 Codex 阅读项目文件）")
-        if dest and not bot.bridge.change(dest):
-            messagebox.showinfo("无法切换","请先等待当前任务结束。")
+def open_project():
+    def launch():
+        try:
+            folder=bot.ensure_project()
+            if folder!=bot.work:
+                raise OSError()
+            subprocess.run([bot.codex_path(),"app",str(folder)],cwd=folder,check=True,
+                           timeout=30,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError,TypeError,subprocess.SubprocessError):
+            events.put("open_error")
+    threading.Thread(target=launch,daemon=True).start()
 
 def open_thread(role="main"):
     sid=bot.bridge.sid(role) if bot.bridge else ""
@@ -328,7 +339,7 @@ def show_flow():
 button(home,"◈   流水线拓扑",show_flow).pack(fill="x",pady=(0,px(7)))
 controls=box(home)
 controls.pack(fill="x")
-for title,action in [("聊天记录",history),("在 Codex 中打开",open_thread),("切换项目",choose),
+for title,action in [("聊天记录",history),("打开会话",open_thread),("打开 Codex 项目",open_project),
                      ("停止任务",lambda:bot.bridge and bot.bridge.stop())]:
     link(controls,title,action).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
@@ -343,6 +354,8 @@ unbind=link(bottom,"清除凭据并解除绑定",reset)
 unbind.pack(side="right")
 
 errors={
+    "project_error":"无法登记固定项目。请更新 Codex CLI 并检查目录权限后重启。",
+    "open_error":"请在 Codex 添加项目，选择上方显示的固定目录。",
     "policy":"飞书拒绝签发令牌（21001）。请联系管理员核查平台策略，或改用获准的团队应用。",
     "auth_error":"飞书鉴权失败，请检查应用编号和密钥。",
     "missing":"找不到 Codex。请安装 Codex CLI 后重新打开助手。",
@@ -357,7 +370,7 @@ def update(event):
     global paired, online
     if event in errors:
         status.configure(text=errors[event],fg="#AD402D")
-        if event in ("missing","login","error","policy","auth_error"):
+        if event in ("missing","login","error","policy","auth_error","project_error"):
             online=False
             badge.configure(text="●  未连接",fg="#FFC59F")
             if not paired:
@@ -444,6 +457,12 @@ else:
     if ctypes.windll.kernel32.GetLastError()==183:
         messagebox.showinfo("Feishu Codex","应用已在运行，请查看任务栏。")
     else:
+        try:
+            project_path.configure(text=str(bot.prepare_project()))
+        except OSError:
+            messagebox.showerror("无法使用专用项目","请检查目录和磁盘权限后重试。\n"+str(bot.project_folder()))
+            win.destroy()
+            raise SystemExit(1)
         if profile.exists():
             try:
                 saved=vault.load(profile)

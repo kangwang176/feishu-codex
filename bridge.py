@@ -3,7 +3,8 @@ from pathlib import Path
 import json, threading, secrets, uuid, time
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
-from server import Server, WriterBusy
+from server import Server, WriterBusy, WrongProject
+from project import ensure_project
 from pipeline import Pipeline, NODES
 
 HELP = "/status 查看进度和停止按钮\n/stop 停止当前任务\n/card 测试审批（不执行命令）\n/team 问题  主会话回答，再交独立审阅会话复核\n/help 帮助"
@@ -34,8 +35,7 @@ class Bridge:
         self.lock=threading.RLock()
         self.start_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
-        self.pref=bot.root/(".project-"+self.prefix.name[9:])
-        self.folder=Path(self.pref.read_text(encoding="utf8")) if self.pref.exists() else bot.work
+        self.folder=bot.work
         self.server=None
         self.phase="空闲"
         self.run_id=""
@@ -44,8 +44,7 @@ class Bridge:
         self.flow=Pipeline()
 
     def state(self,role="main"):
-        ext="" if self.folder==self.bot.work else "-"+uuid.uuid5(uuid.NAMESPACE_URL,str(self.folder)).hex
-        return Path(str(self.prefix)+ext+("" if role=="main" else "-review"))
+        return Path(str(self.prefix)+("" if role=="main" else "-review"))
 
     def sid(self,role="main"):
         file=self.state(role)
@@ -53,25 +52,11 @@ class Bridge:
 
     def engine(self):
         with self.start_lock:
+            if ensure_project()!=self.folder:
+                raise WrongProject()
             if not self.server or self.server.proc.poll() is not None:
                 self.server=Server(self.bot.codex_path(),self.folder)
             return self.server
-
-    def change(self,path):
-        with self.lock,self.start_lock:
-            if self.run_id:
-                return False
-            dest=Path(path).resolve(strict=True)
-            if not dest.is_dir():
-                return False
-            self.pref.write_text(str(dest),encoding="utf8")
-            if self.folder!=dest:
-                self.flow=Pipeline()
-            self.folder=dest
-            if self.server:
-                self.server.close()
-                self.server=None
-            return True
 
     def send_card(self,mid,data):
         body=ReplyMessageRequestBody.builder().msg_type("interactive").content(
@@ -194,6 +179,7 @@ class Bridge:
 
     def execute(self,mid,text):
         branches=[]
+        missing=[]
         try:
             self.bot.notify("busy")
             if text=="/card":
@@ -209,6 +195,8 @@ class Bridge:
                         self.flow.step(role,stage)
                         if stage.startswith("已切换到独立分支"):
                             branches.append(label)
+                        if stage.startswith("旧记录不可用"):
+                            missing.append(label)
                     progress("正在恢复会话" if self.state(role).exists() else "正在创建会话")
                     return engine.ask(msg,self.state(role),lambda p:self.approval(mid,p),progress,self.stopped)
                 if text.startswith("/team "):
@@ -224,6 +212,8 @@ class Bridge:
                 raise InterruptedError()
             if branches:
                 out="、".join(branches)+"被占用，已在保留历史的分支中继续。\n\n"+out
+            if missing:
+                out="、".join(missing)+"的旧记录不可用，已在 feishu-codex 项目开始新对话。\n\n"+out
             self.flow.step("out","正在发送飞书回复")
             if self.bot.reply(mid,out) is False:
                 raise RuntimeError("send")
@@ -235,7 +225,9 @@ class Bridge:
                 self.flow.finish("stop","任务已停止")
                 self.bot.reply(mid,"已停止")
                 return
-            if isinstance(err,WriterBusy):
+            if isinstance(err,WrongProject):
+                reason="会话目录与固定项目不符，已停止。请检查 feishu-codex 项目。"
+            elif isinstance(err,WriterBusy):
                 reason="原会话被占用且无法创建分支，请关闭正在操作该对话的其他客户端后再试。"
             elif key=="out":
                 reason="飞书未确认完整回复，请在助手的聊天记录中查看结果。"

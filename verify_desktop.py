@@ -14,6 +14,42 @@ def verify():
         original = vars(bot).copy()
         calls = []
         try:
+            from unittest.mock import patch
+            from project import ensure_project
+            from server import Server, WrongProject, MissingRecord
+            import uuid
+            fixed=Path(folder)/"Codex"/"feishu-codex"
+            with patch("project.project_folder",return_value=fixed):
+                assert ensure_project()==fixed.resolve() and fixed.is_dir()
+                assert ensure_project()==fixed.resolve()
+            server=Server.__new__(Server)
+            server.folder=fixed.resolve()
+            server.project_id=None
+            project=dict(id="fixed",name="feishu-codex",roots=[dict(path=str(fixed))])
+            new_id=str(uuid.uuid4())
+            state=Path(folder)/"old"
+            old_id=str(uuid.uuid4())
+            state.write_text(old_id)
+            def rpc(method,**params):
+                if method=="project/list":
+                    return dict(data=[project])
+                if method=="thread/resume":
+                    raise MissingRecord()
+                assert method=="thread/start" and params["projectId"]=="fixed"
+                assert Path(params["cwd"])==fixed.resolve()
+                return dict(thread=dict(id=new_id,cwd=params["cwd"],projectId="fixed"))
+            server.rpc=rpc
+            assert server.acquire(state,lambda _:None)==new_id
+            assert (Path(folder)/("old."+old_id+".bak")).read_text()==old_id
+            server.close=lambda:None
+            try:
+                server.check_folder(dict(thread=dict(cwd=folder)))
+            except WrongProject:
+                pass
+            else:
+                raise AssertionError("Wrong working directory was allowed")
+            bot.root=Path(folder)
+            bot.work=fixed
             bot.app, bot.pin = app, secrets.token_hex(8)
             bot.client = None
             bot.check_reply_auth = lambda client: None
@@ -109,7 +145,7 @@ def verify():
                 raise AssertionError("Damaged profile accepted")
         finally:
             Bridge.submit=old_submit
-            for name in ("app","pin","bridge","reply","notify","jobs","client","check_reply_auth"):
+            for name in ("root","work","app","pin","bridge","reply","notify","jobs","client","check_reply_auth"):
                 if name in original:
                     setattr(bot,name,original[name])
                 else:

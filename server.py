@@ -11,6 +11,12 @@ from pathlib import Path
 class WriterBusy(RuntimeError):
     pass
 
+class MissingRecord(RuntimeError):
+    pass
+
+class WrongProject(RuntimeError):
+    pass
+
 
 class Server:
     def __init__(self, executable, folder):
@@ -25,8 +31,10 @@ class Server:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self.read, daemon=True).start()
         try:
-            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"2.0.0"})
+            self.rpc("initialize", clientInfo={"name":"feishu_codex","version":"2.0.0"},
+                     capabilities={"experimentalApi":True})
             self.write({"method":"initialized","params":{}})
+            self.project_id=None
         except Exception:
             self.close()
             raise
@@ -48,6 +56,8 @@ class Server:
             if "error" in msg:
                 if method=="thread/resume" and "already has an active writer" in msg["error"].get("message",""):
                     raise WriterBusy()
+                if method=="thread/resume" and "no rollout found for thread id" in msg["error"].get("message",""):
+                    raise MissingRecord()
                 raise RuntimeError(method, msg["error"].get("code"))
             return msg["result"]
         finally:
@@ -103,16 +113,54 @@ class Server:
             if not cursor:
                 return rows
 
+    def register_project(self):
+        cursor=None
+        while True:
+            page=self.rpc("project/list",limit=100,cursor=cursor)
+            for entry in page["data"]:
+                roots=entry["roots"]
+                if len(roots)==1 and Path(roots[0]["path"]).resolve()==self.folder:
+                    self.project_id=entry["id"]
+                    return entry
+            cursor=page.get("nextCursor")
+            if not cursor:
+                break
+        entry=self.rpc("project/create",name="feishu-codex",roots=[{"path":str(self.folder)}],
+                       idempotencyKey=str(uuid.uuid5(uuid.NAMESPACE_URL,"feishu-codex:"+str(self.folder).casefold())))["project"]
+        if len(entry["roots"])!=1 or Path(entry["roots"][0]["path"]).resolve()!=self.folder:
+            raise WrongProject()
+        self.project_id=entry["id"]
+        return entry
+
+    def check_folder(self,res):
+        paths=[p for p in (res.get("cwd"),res["thread"].get("cwd")) if p]
+        if not paths or any(Path(p).resolve()!=self.folder for p in paths):
+            self.close()
+            raise WrongProject()
+        info=res["thread"]
+        if self.project_id and info.get("projectId")!=self.project_id:
+            updated=self.rpc("thread/metadata/update",threadId=info["id"],projectId=self.project_id)
+            if updated["thread"].get("projectId")!=self.project_id:
+                self.close()
+                raise WrongProject()
+
     def acquire(self,state,progress):
+        if not self.project_id:
+            self.register_project()
         opts=dict(cwd=str(self.folder),sandbox="read-only",approvalPolicy="on-request",
                   approvalsReviewer="user")
+        missing=False
         if state.exists():
             sid=str(uuid.UUID(state.read_text().strip()))
             try:
                 res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
                 if res["thread"]["id"]!=sid:
                     raise RuntimeError("Wrong thread")
+                self.check_folder(res)
                 return sid
+            except MissingRecord:
+                missing=True
+                res=self.rpc("thread/start",projectId=self.project_id,**opts)
             except WriterBusy:
                 progress("原会话被占用，正在创建保留历史的分支")
                 try:
@@ -124,18 +172,32 @@ class Server:
                     raise WriterBusy()
                 progress("已切换到独立分支，原会话保留")
         else:
-            new=str(uuid.UUID(self.rpc("thread/start",**opts)["thread"]["id"]))
+            res=self.rpc("thread/start",projectId=self.project_id,**opts)
+        self.check_folder(res)
+        new=str(uuid.UUID(res["thread"]["id"]))
+        if missing:
+            backup=state.with_name(state.name+"."+sid+".bak")
+            backup.write_text(sid,encoding="ascii")
+            progress("旧记录不可用，已备份 ID 并创建新会话")
         tmp=state.with_name(state.name+".tmp")
         tmp.write_text(new,encoding="ascii")
         tmp.replace(state)
         return new
 
     def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None):
+        previous=state.read_text().strip() if state.exists() else None
         sid=self.acquire(state,progress)
         try:
             if stopped and stopped.is_set():
                 return "已停止"
-            return self.turn(sid,prompt,review,progress,stopped)
+            answer=self.turn(sid,prompt,review,progress,stopped)
+            if sid!=previous and state.name.startswith(".session-"):
+                name="独立复核" if state.name.endswith("-review") else "主会话"
+                try:
+                    self.rpc("thread/name/set",threadId=sid,name="飞书 · "+name)
+                except (RuntimeError,OSError,queue.Empty):
+                    pass
+            return answer
         finally:
             try:
                 self.rpc("thread/unsubscribe",threadId=sid)
