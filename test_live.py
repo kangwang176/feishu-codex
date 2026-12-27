@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from bridge import Bridge
 import live
+from receipts import Receipts, SCOPE
 
 
 class LiveTests(TestCase):
@@ -198,6 +199,44 @@ class LiveTests(TestCase):
         self.b.run_model.assert_called_once()
         self.create.assert_called_once()
         self.b.bot.reply.assert_called_once_with("mid", "结果")
+        self.assertIn("请求超时",self.b.receipts.describe())
+
+    def test_receipt_diagnostics_redact_sdk_data_and_check_tenant_scope(self):
+        self.create.return_value=Mock(code=99991672,msg="private message")
+        self.create.return_value.success.return_value=False
+        self.b.acknowledge("private message id")
+        stored=self.b.receipts.path.read_text()
+        self.assertNotIn("private",stored)
+        self.assertIn("99991672",Receipts(self.b.receipts.path).describe())
+        query=self.b.bot.client.application.v6.scope.list
+        query.return_value.success.return_value=True
+        record=Mock(scope_name=SCOPE,scope_type="user",grant_status=1)
+        query.return_value.data.scopes=[record]
+        self.submit("/receipt")
+        card=str(self.b.send_card.call_args)
+        self.assertIn(SCOPE,card)
+        self.assertIn("99991672",card)
+        self.assertNotIn("private",card)
+        record.scope_type="tenant"
+        self.submit("回执诊断")
+        self.assertIn("已获表情回复权限",str(self.b.send_card.call_args))
+        self.create.assert_called_once()
+        self.assertIsNone(self.b.flow.read())
+
+    def test_unknown_permission_and_reaction_errors_hide_raw_values(self):
+        self.create.side_effect=RuntimeError("private")
+        self.b.acknowledge("mid")
+        query=self.b.bot.client.application.v6.scope.list
+        query.side_effect=TimeoutError("private")
+        self.submit("/receipt")
+        self.assertIn("暂时无法查询",str(self.b.send_card.call_args))
+        self.assertNotIn("private",str(self.b.send_card.call_args))
+        self.assertNotIn("private",self.b.receipts.path.read_text())
+        log=Receipts(self.b.receipts.path)
+        log.record(3,"rejected","private")
+        log.record(2,"ok")
+        self.assertIn("飞书拒绝",log.describe())
+        self.assertNotIn("private",log.path.read_text())
 
     def test_card_enters_drill_without_model_or_receipt(self):
         self.b.run_model = Mock()

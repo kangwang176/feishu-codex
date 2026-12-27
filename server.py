@@ -208,7 +208,7 @@ class Server:
         this private stdio server until the task ends, including partial failures.
         Only first-use base roles may be initialized lazily by ask().
         """
-        deadline=time.monotonic()+WRITER_WAIT
+        self.reserve_deadline=time.monotonic()+WRITER_WAIT
         for label,state in roles:
             if stopped.is_set():
                 raise InterruptedError()
@@ -218,7 +218,7 @@ class Server:
                 continue
             try:
                 sid=self.acquire(state,lambda msg:progress(label,msg),stopped,
-                                 deadline=deadline,existing=True)
+                                 deadline=self.reserve_deadline,existing=True)
             except WriterBusy as err:
                 raise WriterBusy(label) from err
             if sid in self.reserved.values():

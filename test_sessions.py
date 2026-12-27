@@ -1,6 +1,7 @@
 """Lifecycle tests use local fixtures only. Never start Codex or send messages."""
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from unittest import TestCase
@@ -27,6 +28,7 @@ class SessionTests(TestCase):
         s.turn=Mock(return_value="answer")
         b.server=s
         b.engine=lambda:s
+        b.send_card=Mock()
         b.run_id="task1"
         self.main,self.review=b.state(),b.state("review")
         for state in (self.main,self.review):
@@ -56,6 +58,93 @@ class SessionTests(TestCase):
         self.assertIn("独立复核仍被占用",row["events"][-1][2])
         s.turn.assert_not_called()
         self.assertEqual(s.rpc.call_count,2)
+
+    def wait_buttons(self,team=False):
+        b=self.bridge
+        sent=threading.Event()
+        b.send_card.side_effect=lambda *_:sent.set()
+        with patch("bridge.writer_status",return_value="未见占用"):
+            b.offer_switch("m","主会话","等待中",team,time.monotonic()+120)
+        self.assertTrue(sent.wait(2))
+        data=b.send_card.call_args.args[1]
+        self.assertNotIn(self.review.read_text(),str(data))
+        return [button["value"] for row in data["elements"][1:] for button in row["actions"]]
+
+    def test_writer_conflict_notifies_once_switch_cancels_without_forwarding(self):
+        b=self.bridge
+        self.server.rpc.side_effect=WriterBusy()
+        sent=threading.Event()
+        b.send_card.side_effect=lambda *_:sent.set()
+        attempts=[]
+        def wait(delay):
+            attempts.append(delay)
+            self.assertTrue(sent.wait(2))
+            if len(attempts)==1:
+                return False
+            self.assertEqual(len(attempts),2)
+            data=b.send_card.call_args.args[1]
+            action=data["elements"][1]["actions"][0]["value"]
+            b.callback("stranger",action)
+            self.assertFalse(b.stopped.is_set())
+            b.callback(b.uid,action)
+            self.assertTrue(b.stopped.is_set())
+            return True
+        with patch("bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",side_effect=wait):
+            row=self.execute("private question")
+        b.send_card.assert_called_once()
+        self.assertNotIn("private question",str(b.send_card.call_args))
+        self.assertEqual(row["states"]["server"],"stop")
+        self.server.turn.assert_not_called()
+        self.assertEqual(Bridge(b.bot,b.uid).agents.current,"review")
+        self.assertIn("重新发送",b.bot.reply.call_args.args[1])
+        self.assertIsNone(b.wait_choice)
+
+    def test_switch_rechecks_target_binding_lock_and_task(self):
+        b=self.bridge
+        switch,cancel=self.wait_buttons()
+        with patch("bridge.writer_status",return_value="其他进程占用"):
+            b.callback(b.uid,switch)
+        self.assertFalse(b.stopped.is_set())
+        self.review.write_text(str(uuid.uuid4()))
+        with patch("bridge.writer_status",return_value="未见占用"):
+            b.callback(b.uid,switch)
+        self.assertEqual(b.agents.current,"main")
+        self.assertFalse(b.stopped.is_set())
+        b.run_id="another-task"
+        b.callback(b.uid,cancel)
+        self.assertFalse(b.stopped.is_set())
+        b.run_id="task1"
+        with patch("bridge.time.monotonic",return_value=b.wait_choice[2]+1):
+            b.callback(b.uid,cancel)
+        self.assertFalse(b.stopped.is_set())
+
+    def test_team_wait_cannot_switch_or_authorize(self):
+        b=self.bridge
+        cancel,=self.wait_buttons(team=True)
+        self.assertEqual(cancel["choice"],"cancel_wait")
+        for choice in ("yes","switch.0"):
+            b.callback(b.uid,dict(cancel,choice=choice))
+        self.assertEqual(b.agents.current,"main")
+        self.assertFalse(b.stopped.is_set())
+        b.callback(b.uid,cancel)
+        self.assertTrue(b.stopped.is_set())
+        self.assertIsNone(b.pending)
+
+    def test_late_wait_click_after_recovery_cannot_stop_task(self):
+        b=self.bridge
+        sent=threading.Event()
+        b.send_card.side_effect=lambda *_:sent.set()
+        self.server.rpc.side_effect=[WriterBusy(),self.resume("thread/resume",threadId=b.sid(),excludeTurns=True)]
+        def respond(*args):
+            self.assertTrue(sent.wait(2))
+            action=b.send_card.call_args.args[1]["elements"][1]["actions"][0]["value"]
+            b.callback(b.uid,action)
+            self.assertFalse(b.stopped.is_set())
+            self.assertEqual(b.agents.current,"main")
+            return "ok"
+        self.server.turn.side_effect=respond
+        with patch("bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",return_value=False):
+            self.assertEqual(self.execute("demo")["states"]["out"],"done")
 
     def test_stop_during_reservation(self):
         b=self.bridge

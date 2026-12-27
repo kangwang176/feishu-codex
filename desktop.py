@@ -11,6 +11,7 @@ if sys.stderr is None:
 import webbrowser, time, asyncio
 import bot
 import vault
+import tray
 from pathlib import Path
 from topology import Topology
 
@@ -68,7 +69,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex 3.1 RC3")
+win.title("飞书助手 · Feishu Codex 3.1 RC4")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -82,6 +83,9 @@ paired, copied, online = False, False, False
 app_name = ""
 last_reply = "等待第一条消息"
 secret_visible = False
+notification = None
+hidden_windows = []
+was_zoomed = False
 
 def box(parent, bg=white, x=0, y=0):
     return tk.Frame(parent,bg=bg,padx=px(x),pady=px(y))
@@ -126,10 +130,50 @@ def clear_pin():
             pass
         copied = False
 
+def restore_window():
+    if closing:
+        return
+    win.deiconify()
+    if was_zoomed and monitor and monitor.win.winfo_manager():
+        win.state("zoomed")
+    win.lift()
+    for child in hidden_windows:
+        if child.winfo_exists():
+            child.deiconify()
+    hidden_windows.clear()
+    if notification:
+        notification.hide()
+    win.focus_force()
+
+def to_tray():
+    global was_zoomed
+    if closing or win.state()=="withdrawn":
+        return
+    if not notification or not notification.show():
+        status.configure(text="系统托盘不可用，已改为最小化到任务栏。",fg=muted)
+        win.iconify()
+        return
+    was_zoomed=win.state()=="zoomed"
+    for child in win.winfo_children():
+        if isinstance(child,tk.Toplevel) and child.state()!="withdrawn":
+            hidden_windows.append(child)
+            child.withdraw()
+    win.withdraw()
+
+def install_tray():
+    global notification
+    try:
+        name=tray.CLASS+(".test."+str(os.getpid()) if smoke else "")
+        notification=tray.Tray(restore_window,exit_app,name)
+    except OSError:
+        notification=None
+
 def close():
     global closing
     with lock:
         closing = True
+    if notification:
+        notification.close()
     clear_pin()
     if bot.bridge:
         bot.bridge.stop()
@@ -140,6 +184,7 @@ def close():
 
 def exit_app():
     if bot.bridge and (bot.bridge.run_id or bot.bridge.managing):
+        restore_window()
         if not messagebox.askyesno("退出助手","仍有任务在处理。要停止任务并退出助手吗？",default="no"):
             return
     close()
@@ -157,7 +202,7 @@ def reset():
         closing = True
     close()
 
-win.protocol("WM_DELETE_WINDOW",win.iconify)
+win.protocol("WM_DELETE_WINDOW",to_tray)
 dashboard=box(win,paper)
 dashboard.pack(fill="both",expand=True)
 header = box(dashboard,navy,22,15)
@@ -166,7 +211,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex  3.1 RC3",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC4",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -414,7 +459,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC3")
+    win.title("飞书助手 · Feishu Codex 3.1 RC4")
     win.focus_set()
 
 def show_flow():
@@ -445,7 +490,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC3")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC4")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -463,8 +508,8 @@ handoff_button.pack(side="left",expand=True)
 link(controls,"打开 Codex 项目",open_project).pack(side="left",expand=True)
 link(controls,"停止任务",lambda:bot.bridge and bot.bridge.stop()).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
-line(home,"点 × 最小化到任务栏，机器人继续运行。请保持电脑联网且不休眠。",9,muted,gap=12)
-button(home,"最小化，保持运行",win.iconify,True).pack(fill="x",pady=(px(14),0))
+line(home,"点 × 隐藏到右下角托盘，机器人继续运行。点蓝色纸飞机图标恢复窗口。",9,muted,gap=12)
+button(home,"隐藏到系统托盘",to_tray,True).pack(fill="x",pady=(px(14),0))
 status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
 bottom=box(dashboard,paper,20,8)
@@ -538,6 +583,10 @@ def update(event):
         activity.configure(text="上次回复   "+time.strftime("%H:%M:%S"),fg=green)
 
 def poll():
+    if notification:
+        notification.dispatch()
+        if closing:
+            return
     while not events.empty():
         update(events.get_nowait())
     if bot.bridge:
@@ -612,7 +661,43 @@ if smoke:
         later.call_args.args[1]()
         launch.assert_called_once_with("codex://threads/bound")
     bot.bridge=Mock(run_id="test",managing=False)
-    win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+    win.deiconify()
+    win.update_idletasks()
+    install_tray()
+    if notification:
+        dialog=tk.Toplevel(win)
+        dialog.attributes("-alpha",0)
+        win.update_idletasks()
+        win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+        win.update_idletasks()
+        if notification.visible:
+            assert win.state()=="withdrawn" and dialog.state()=="withdrawn" and not closing
+            assert tray.post(notification.hwnd,tray.TRAY,1,tray.WM_LBUTTONUP)
+            win.update()
+            notification.dispatch()
+            win.update_idletasks()
+            assert win.state()=="normal" and dialog.state()=="normal" and not notification.visible
+            to_tray()
+            assert tray.restore_existing(notification.name)
+            win.update()
+            notification.dispatch()
+            win.update_idletasks()
+            assert win.state()=="normal" and not notification.visible
+            to_tray()
+            with patch.object(tray,"track",return_value=2), patch.object(tray,"foreground"), \
+                    patch.object(messagebox,"askyesno",return_value=False) as confirm:
+                assert tray.post(notification.hwnd,tray.TRAY,1,tray.WM_RBUTTONUP)
+                win.update()
+                notification.dispatch()
+                confirm.assert_called_once()
+                win.update_idletasks()
+                assert win.state()=="normal" and not notification.visible and not closing
+            print("OK: Windows tray, restore and second launch signal")
+        else:
+            print("Windows notification area unavailable")
+        dialog.destroy()
+    with patch.object(tray.Tray,"show",return_value=False):
+        win.tk.call(win.protocol("WM_DELETE_WINDOW"))
     win.update_idletasks()
     assert win.state()=="iconic" and not closing
     bot.bridge.stop.assert_not_called()
@@ -629,8 +714,10 @@ if smoke:
 else:
     mutex=ctypes.windll.kernel32.CreateMutexW(None,False,"Local\\FeishuCodexDesktop_v1")
     if ctypes.windll.kernel32.GetLastError()==183:
-        messagebox.showinfo("Feishu Codex","应用已在运行，请查看任务栏。")
+        if not tray.restore_existing():
+            messagebox.showinfo("Feishu Codex","应用已在运行，请查看右下角系统托盘或任务栏。")
     else:
+        install_tray()
         try:
             project_path.configure(text=str(bot.prepare_project()))
         except OSError:

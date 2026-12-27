@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import json, threading, secrets, uuid, time
 import live
+from requests.exceptions import Timeout as RequestTimeout
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
                                CreatePinRequest, CreatePinRequestBody, Emoji,
@@ -14,6 +15,7 @@ from agents import Agents, FIXED
 from exchange import collaborate, InvalidCard
 from model_menu import ModelMenu
 from flow_card import FlowCard
+from receipts import Receipts, permission_status
 
 HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
@@ -27,6 +29,7 @@ HELP = """Feishu Codex · 使用说明
 /topology  横向协作图
 /status  当前任务和模型
 /sessions  检查各角色的会话占用
+/receipt  检查 🤔 权限和最近一次回执
 /live  检查本机共享服务和已加载的角色
 /live ask 问题  接续当前角色已加载的空闲会话（实验）
 /cards  查看交接记录
@@ -44,13 +47,17 @@ HELP = """Feishu Codex · 使用说明
 发「帮助」或 /help 重看，发「置顶说明」存到会话 Pin 列表。"""
 
 
+def action_row(token,actions):
+    return {"tag":"action","actions":[
+        dict(tag="button",text=dict(tag="plain_text",content=label),
+             type=style,value=dict(ticket=token,choice=key))
+        for key,label,style in actions]}
+
+
 def card(title, text, token="", actions=()):
     elements=[{"tag":"div","text":{"tag":"plain_text","content":text}}]
     if actions:
-        elements.append({"tag":"action","actions":[
-            dict(tag="button",text=dict(tag="plain_text",content=label),
-                 type=style,value=dict(ticket=token,choice=key))
-            for key,label,style in actions]})
+        elements.append(action_row(token,actions))
     return dict(config=dict(wide_screen_mode=True),header=dict(template="blue",
                 title=dict(tag="plain_text",content=title)),elements=elements)
 
@@ -71,6 +78,10 @@ class Bridge:
         self.probe_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
         self.agents=Agents(self.prefix)
+        self.receipts=Receipts(bot.root/(self.prefix.name+".receipt.json"))
+        self.receipt_check=threading.Lock()
+        self.wait_choice=None
+        self.switched_to=None
         self.managing=False
         self.models=ModelMenu(bot.root/(self.prefix.name+".models.json"),self.agents.roles)
         self.folder=bot.work
@@ -127,13 +138,30 @@ class Bridge:
     def acknowledge(self,mid):
         # Optional receipt on the original message. Never send a placeholder
         # or interrupt an accepted task if the reaction scope is missing.
+        started=time.monotonic_ns()
         try:
             body=CreateMessageReactionRequestBody.builder().reaction_type(
                 Emoji.builder().emoji_type("THINKING").build()).build()
             req=CreateMessageReactionRequest.builder().message_id(mid).request_body(body).build()
-            self.bot.client.im.v1.message_reaction.create(req)
+            result=self.bot.client.im.v1.message_reaction.create(req)
+            if result.success():
+                self.receipts.record(started,"ok")
+            else:
+                self.receipts.record(started,"rejected",result.code)
+        except Exception as err:
+            self.receipts.record(started,"timeout" if isinstance(err,(TimeoutError,RequestTimeout)) else "error",
+                                 getattr(err,"code",None))
+
+    def receipt_status(self,mid):
+        if not self.receipt_check.acquire(blocking=False):
+            return self.bot.reply(mid,"正在查询回执权限，请稍后再试。")
+        try:
+            info=permission_status(self.bot.client)+"\n\n"+self.receipts.describe()
+            self.send_card(mid,card("🤔 表情回执",info+"\n\n仅对已接收的问题添加表情。回执失败不影响任务。"))
         except Exception:
-            pass
+            self.bot.notify("reply_error")
+        finally:
+            self.receipt_check.release()
 
     def send_message(self,mid,kind,data):
         body=ReplyMessageRequestBody.builder().msg_type(kind).content(
@@ -164,6 +192,7 @@ class Bridge:
         with self.lock:
             run=self.run_id
             info=f"项目：{self.folder.name}\n私聊：{self.agents.roles[self.agents.current]}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
+        info+="\n"+self.receipts.describe()+" · /receipt 查权限"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
     def binding_status(self):
@@ -219,6 +248,73 @@ class Bridge:
         except Exception:
             self.bot.notify("reply_error")
 
+    def offer_switch(self,mid,label,message,team,deadline):
+        """Only called after a real resume conflict, before any model turn."""
+        options={}
+        if not team:
+            roles,bindings,_=self.binding_status()
+            for role,sid in bindings.items():
+                if (role!=self.agents.current and sid!=bindings.get(self.agents.current)
+                        and writer_status(sid)=="未见占用"):
+                    options["switch."+str(len(options))]=(role,sid,roles[role])
+        key=secrets.token_urlsafe(20)
+        body=label+" · "+message
+        if team:
+            body+="\n团队任务需要全部成员，不能跳过该角色。"
+        elif options:
+            body+="\n可切换到下列暂未占用的角色。切换会停止本次等待，原问题不会转发，请在切换后重发。"
+        else:
+            body+="\n暂未找到可切换的空闲角色。"
+        data=card("会话占用 · 等待中",body)
+        actions=[(k,"切到"+v[2],"default") for k,v in options.items()]
+        actions.append(("cancel_wait","停止等待","danger"))
+        for i in range(0,len(actions),2):
+            data["elements"].append(action_row(key,actions[i:i+2]))
+        with self.lock:
+            if self.stopped.is_set() or not self.run_id:
+                return
+            offer=(key,self.run_id,deadline,options)
+            self.wait_choice=offer
+
+        def notify():
+            with self.lock:
+                if self.wait_choice is not offer or self.stopped.is_set():
+                    return
+            try:
+                self.send_card(mid,data)
+            except Exception:
+                with self.lock:
+                    if self.wait_choice is not offer or self.stopped.is_set():
+                        return
+                try:
+                    self.bot.reply(mid,label+" · "+message)
+                except Exception:
+                    self.bot.notify("reply_error")
+        threading.Thread(target=notify,daemon=True).start()
+
+    def choose_wait(self,key,choice):
+        with self.lock:
+            offer=self.wait_choice
+            if (not offer or offer[0]!=key or offer[1]!=self.run_id or self.stopped.is_set()
+                    or time.monotonic()>=offer[2]):
+                return feedback("等待已结束或按钮已失效")
+            if choice=="cancel_wait":
+                self.stop()
+                return feedback("已停止等待",True)
+            target=offer[3].get(choice)
+            if not target:
+                return feedback("无效的角色选择")
+            role,sid,label=target
+            try:
+                if self.sid(role)!=sid or writer_status(sid)!="未见占用":
+                    return feedback("目标会话状态已变，未切换。仍在等待原会话。")
+                self.agents.save(self.agents.members,role)
+            except (KeyError,MissingRecord,OSError,ValueError):
+                return feedback("未能核对或保存角色，仍在等待原会话。")
+            self.switched_to=label
+            self.stop()
+            return feedback("已切到"+label+"，原问题未转发。",True)
+
     def stop(self):
         with self.lock:
             if not self.run_id:
@@ -257,6 +353,8 @@ class Bridge:
                 return feedback(result,True)
             return P2CardActionTriggerResponse({"card":{"type":"raw","data":result}})
         key,choice=val.get("ticket"),val.get("choice")
+        if isinstance(choice,str) and (choice=="cancel_wait" or choice.startswith("switch.")):
+            return self.choose_wait(key,choice)
         with self.lock:
             if choice=="stop" and key and (key==self.run_id or
                 (self.pending and key==self.pending["key"] and not self.pending["event"].is_set()
@@ -390,6 +488,9 @@ class Bridge:
             return self.bot.reply(mid,HELP)
         if text=="/status":
             return self.control(mid)
+        if text in ("/receipt","回执诊断"):
+            threading.Thread(target=self.receipt_status,args=(mid,),daemon=True).start()
+            return
         if text in ("/sessions","会话状态"):
             return self.send_card(mid,card("会话占用",self.session_status()))
         if text in ("/live","共享状态"):
@@ -453,12 +554,22 @@ class Bridge:
         team=text.startswith(("/team ","/team! "))
         roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
         participants=[(self.agents.roles[k],self.state(k)) for k in roles]
+        notified=set()
 
         def waiting(label,message):
             self.phase=label+" · "+message
             self.flow.step("server",self.phase,"busy")
+            if label not in notified:
+                notified.add(label)
+                self.offer_switch(mid,label,message,team,engine.reserve_deadline)
 
-        engine.reserve(participants,waiting,self.stopped)
+        try:
+            engine.reserve(participants,waiting,self.stopped)
+        finally:
+            with self.lock:
+                self.wait_choice=None
+        if self.stopped.is_set():
+            raise InterruptedError()
         self.flow.step("server","会话检查完成")
 
         def ask(role,msg,schema=None):
@@ -504,7 +615,7 @@ class Bridge:
             key=row["current"] if row else "server"
             if self.stopped.is_set() and key!="out":
                 self.flow.finish("stop","任务已停止")
-                self.bot.reply(mid,"已停止")
+                self.bot.reply(mid,("已切到"+self.switched_to+"，请重新发送问题。") if self.switched_to else "已停止")
                 return
             if isinstance(err,InvalidCard):
                 reason="协作卡格式无效或过长，已停止，未自动通过。"
@@ -542,4 +653,5 @@ class Bridge:
         finally:
             with self.lock:
                 self.run_id=""
+                self.switched_to=None
                 self.phase="空闲"
