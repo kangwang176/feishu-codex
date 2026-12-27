@@ -16,7 +16,7 @@ def verify():
         try:
             from unittest.mock import patch
             from project import ensure_project
-            from server import Server, WrongProject, MissingRecord
+            from server import Server, WrongProject, MissingRecord, WriterBusy
             import uuid
             fixed=Path(folder)/"Codex"/"feishu-codex"
             with patch("project.project_folder",return_value=fixed):
@@ -39,8 +39,40 @@ def verify():
                 assert Path(params["cwd"])==fixed.resolve()
                 return dict(thread=dict(id=new_id,cwd=params["cwd"],projectId="fixed"))
             server.rpc=rpc
-            assert server.acquire(state,lambda _:None)==new_id
-            assert (Path(folder)/("old."+old_id+".bak")).read_text()==old_id
+            try:
+                server.acquire(state,lambda _:None)
+            except MissingRecord:
+                pass
+            else:
+                raise AssertionError("Missing thread was replaced")
+            assert state.read_text()==old_id
+            assert server.acquire(Path(folder)/"fresh",lambda _:None)==new_id
+            from unittest.mock import Mock
+            import threading
+            stop=threading.Event()
+            resumed=dict(thread=dict(id=old_id,cwd=str(fixed),projectId="fixed"))
+            server.rpc=Mock(side_effect=[WriterBusy(),resumed])
+            with patch.object(stop,"wait",return_value=False):
+                assert server.acquire(state,lambda _:None,stop)==old_id
+            assert server.rpc.call_count==2
+            for call in server.rpc.call_args_list:
+                assert call.args==("thread/resume",) and call.kwargs["threadId"]==old_id
+            server.rpc=Mock(side_effect=WriterBusy())
+            with patch("server.time.monotonic",side_effect=[0,31]):
+                try:
+                    server.acquire(state,lambda _:None)
+                except WriterBusy:
+                    pass
+                else:
+                    raise AssertionError("Timeout did not stop the task")
+            try:
+                server.acquire(state,lambda _:stop.set(),stop)
+            except InterruptedError:
+                pass
+            else:
+                raise AssertionError("Stop did not interrupt the wait")
+            assert state.read_text()==old_id
+            assert all(c.args==("thread/resume",) for c in server.rpc.call_args_list)
             server.close=lambda:None
             try:
                 server.check_folder(dict(thread=dict(cwd=folder)))

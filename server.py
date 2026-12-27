@@ -154,49 +154,61 @@ class Server:
                 self.close()
                 raise WrongProject()
 
-    def acquire(self,state,progress):
+    def acquire(self,state,progress,stopped=None):
+        stop=stopped if stopped is not None else threading.Event()
+        if stop.is_set():
+            raise InterruptedError()
         if not self.project_id:
             self.register_project(state.read_text().strip() if state.exists() else None)
         opts=dict(cwd=str(self.folder),sandbox="read-only",approvalPolicy="on-request",
                   approvalsReviewer="user")
-        missing=False
         if state.exists():
-            sid=str(uuid.UUID(state.read_text().strip()))
             try:
-                res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
+                sid=str(uuid.UUID(state.read_text().strip()))
+            except ValueError as err:
+                raise MissingRecord() from err
+            deadline=time.monotonic()+30
+            while True:
+                if stop.is_set():
+                    raise InterruptedError()
+                try:
+                    res=self.rpc("thread/resume",threadId=sid,excludeTurns=True,**opts)
+                except WriterBusy:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0:
+                        raise
+                    progress("固定会话被占用，等待释放（最多 30 秒）")
+                    if stop.wait(min(2,remaining)):
+                        raise InterruptedError()
+                    continue
                 if res["thread"]["id"]!=sid:
                     raise RuntimeError("Wrong thread")
                 self.check_folder(res)
                 return sid
-            except MissingRecord:
-                missing=True
-                res=self.rpc("thread/start",projectId=self.project_id,**opts)
-            except WriterBusy:
-                progress("原会话被占用，正在创建保留历史的分支")
-                try:
-                    res=self.rpc("thread/fork",threadId=sid,excludeTurns=True,**opts)
-                except RuntimeError as err:
-                    raise WriterBusy() from err
-                new=str(uuid.UUID(res["thread"]["id"]))
-                if new==sid:
-                    raise WriterBusy()
-                progress("已切换到独立分支，原会话保留")
-        else:
+        # Serialize first use across the desktop and script entry points.
+        # Keep the ID on disk before any turn can run.
+        import msvcrt
+        with state.with_name(state.name+".lock").open("a+b") as guard:
+            guard.seek(0)
+            try:
+                msvcrt.locking(guard.fileno(),msvcrt.LK_NBLCK,1)
+            except OSError as err:
+                raise WriterBusy() from err
+            if state.exists():
+                return self.acquire(state,progress,stop)
+            if stop.is_set():
+                raise InterruptedError()
             res=self.rpc("thread/start",projectId=self.project_id,**opts)
-        self.check_folder(res)
-        new=str(uuid.UUID(res["thread"]["id"]))
-        if missing:
-            backup=state.with_name(state.name+"."+sid+".bak")
-            backup.write_text(sid,encoding="ascii")
-            progress("旧记录不可用，已备份 ID 并创建新会话")
-        tmp=state.with_name(state.name+".tmp")
-        tmp.write_text(new,encoding="ascii")
-        tmp.replace(state)
-        return new
+            self.check_folder(res)
+            new=str(uuid.UUID(res["thread"]["id"]))
+            tmp=state.with_name(state.name+".tmp")
+            tmp.write_text(new,encoding="ascii")
+            tmp.replace(state)
+            return new
 
     def ask(self,prompt,state,review=lambda p:False,progress=lambda s:None,stopped=None,output_schema=None):
         previous=state.read_text().strip() if state.exists() else None
-        sid=self.acquire(state,progress)
+        sid=self.acquire(state,progress,stopped)
         try:
             if stopped and stopped.is_set():
                 return "已停止"

@@ -3,7 +3,7 @@ from pathlib import Path
 import json, threading, secrets, uuid, time
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
-from server import Server, WriterBusy, WrongProject
+from server import Server, WriterBusy, WrongProject, MissingRecord
 from project import ensure_project
 from pipeline import Pipeline, NODES
 from exchange import collaborate, InvalidCard
@@ -189,8 +189,6 @@ class Bridge:
         threading.Thread(target=self.execute,args=(mid,text),daemon=True).start()
 
     def execute(self,mid,text):
-        branches=[]
-        missing=[]
         try:
             self.bot.notify("busy")
             if text=="/card":
@@ -206,10 +204,6 @@ class Bridge:
                     def progress(stage):
                         self.phase=label+" · "+stage
                         self.flow.step(role,stage)
-                        if stage.startswith("已切换到独立分支"):
-                            branches.append(label)
-                        if stage.startswith("旧记录不可用"):
-                            missing.append(label)
                     progress("正在恢复会话" if self.state(role).exists() else "正在创建会话")
                     authorize=(lambda p:False) if schema else (lambda p:self.approval(mid,p))
                     return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema)
@@ -220,10 +214,6 @@ class Bridge:
                     out=ask("main",text)
             if self.stopped.is_set():
                 raise InterruptedError()
-            if branches:
-                out="、".join(branches)+"被占用，已在保留历史的分支中继续。\n\n"+out
-            if missing:
-                out="、".join(missing)+"的旧记录不可用，已在 feishu-codex 项目开始新对话。\n\n"+out
             self.flow.step("out","正在发送飞书回复")
             if self.bot.reply(mid,out) is False:
                 raise RuntimeError("send")
@@ -240,7 +230,9 @@ class Bridge:
             elif isinstance(err,WrongProject):
                 reason="会话目录与固定项目不符，已停止。请检查 feishu-codex 项目。"
             elif isinstance(err,WriterBusy):
-                reason="原会话被占用且无法创建分支，请关闭正在操作该对话的其他客户端后再试。"
+                reason="固定会话仍被占用，请先结束其他窗口中的操作后重试。未创建分支。"
+            elif isinstance(err,MissingRecord):
+                reason="找不到固定会话，请检查是否被归档并恢复原会话。未创建新对话。"
             elif key=="out":
                 reason="飞书未确认完整回复，请在助手的聊天记录中查看结果。"
             elif isinstance(err,FileNotFoundError):
