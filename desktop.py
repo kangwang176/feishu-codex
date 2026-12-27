@@ -68,7 +68,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
-win.title("飞书助手 · Feishu Codex 3.1 RC1")
+win.title("飞书助手 · Feishu Codex 3.1 RC2")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -156,7 +156,7 @@ logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
 logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
 logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
-text(header,"Feishu Codex  3.1 RC1",14,white,True).pack(side="left")
+text(header,"Feishu Codex  3.1 RC2",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -333,6 +333,24 @@ def history():
         load()
     picker.bind("<<ComboboxSelected>>",select_role)
     link(bar,"刷新",load).pack(side="left")
+    def check_live():
+        bridge=bot.bridge
+        if not bridge:
+            return
+        check.configure(text="检查中…",state="disabled")
+        result=queue.Queue()
+        def show_result():
+            if not window.winfo_exists():
+                return
+            if result.empty():
+                window.after(120,show_result)
+                return
+            check.configure(text="共享状态",state="normal")
+            messagebox.showinfo("共享服务 · 只读检查",result.get(),parent=window)
+        threading.Thread(target=lambda:result.put(bridge.live_status()),daemon=True).start()
+        window.after(120,show_result)
+    check=link(bar,"共享状态",check_live)
+    check.pack(side="left")
     link(bar,"在 Codex 中打开",lambda:open_thread(role.get())).pack(side="right")
     load()
 
@@ -350,7 +368,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC1")
+    win.title("飞书助手 · Feishu Codex 3.1 RC2")
     win.focus_set()
 
 def show_flow():
@@ -381,7 +399,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC1")
+    win.title("流水线拓扑 · Feishu Codex 3.1 RC2")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)

@@ -2,9 +2,11 @@
 from pathlib import Path
 from contextlib import contextmanager
 import json, threading, secrets, uuid, time
+import live
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
-                               CreatePinRequest, CreatePinRequestBody)
+                               CreatePinRequest, CreatePinRequestBody, Emoji,
+                               CreateMessageReactionRequest, CreateMessageReactionRequestBody)
 from server import Server, WriterBusy, WrongProject, MissingRecord, writer_status
 from project import ensure_project
 from pipeline import Pipeline, node_info
@@ -14,7 +16,7 @@ from model_menu import ModelMenu
 from flow_card import FlowCard
 
 HELP = """Feishu Codex · 使用说明
-直接发问题，当前角色就会回答。每次发一条，忙时新问题不会排队。
+直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
 
 试试团队协作（复制一行发送）
 /team 帮我设计一场 15 分钟的周会
@@ -25,6 +27,7 @@ HELP = """Feishu Codex · 使用说明
 /topology  横向协作图
 /status  当前任务和模型
 /sessions  检查各角色的会话占用
+/live  检查本机共享服务和已加载的角色
 /cards  查看交接记录
 /stop  停止当前任务，已完成的操作不会撤销
 
@@ -64,6 +67,7 @@ class Bridge:
         self.uid=owner
         self.lock=threading.RLock()
         self.start_lock=threading.Lock()
+        self.probe_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
         self.agents=Agents(self.prefix)
         self.managing=False
@@ -119,6 +123,17 @@ class Bridge:
     def send_card(self,mid,data):
         return self.send_message(mid,"interactive",data)
 
+    def acknowledge(self,mid):
+        # Optional receipt on the original message. Never send a placeholder
+        # or interrupt an accepted task if the reaction scope is missing.
+        try:
+            body=CreateMessageReactionRequestBody.builder().reaction_type(
+                Emoji.builder().emoji_type("THINKING").build()).build()
+            req=CreateMessageReactionRequest.builder().message_id(mid).request_body(body).build()
+            self.bot.client.im.v1.message_reaction.create(req)
+        except Exception:
+            pass
+
     def send_message(self,mid,kind,data):
         body=ReplyMessageRequestBody.builder().msg_type(kind).content(
             json.dumps(data,ensure_ascii=False)).build()
@@ -150,22 +165,58 @@ class Bridge:
             info=f"项目：{self.folder.name}\n私聊：{self.agents.roles[self.agents.current]}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
-    def session_status(self):
-        server=self.server
-        pid=server.proc.pid if server and server.proc.poll() is None else None
-        rows=[]
-        for role,label in self.agents.roles.items():
+    def binding_status(self):
+        roles=self.agents.roles
+        bindings={}
+        states={}
+        for role in roles:
             try:
                 sid=self.sid(role)
                 if sid:
-                    status=writer_status(sid,pid)
+                    bindings[role]=sid
                 else:
                     state=self.state(role)
-                    status="绑定缺失" if state.with_name(state.name+".bound").exists() else "尚未初始化"
-            except (MissingRecord,ValueError,OSError):
-                status="绑定异常"
-            rows.append(label+" · "+status)
+                    states[role]="绑定缺失" if state.with_name(state.name+".bound").exists() else "尚未初始化"
+            except (MissingRecord,ValueError,OSError,KeyError):
+                states[role]="绑定异常"
+        return roles,bindings,states
+
+    def session_status(self):
+        server=self.server
+        pid=server.proc.pid if server and server.proc.poll() is None else None
+        roles,bindings,states=self.binding_status()
+        for role,sid in bindings.items():
+            states[role]=writer_status(sid,pid)
+        rows=[f"{label} · {states[role]}" for role,label in roles.items()]
         return "\n".join(rows)+"\n\n仅供参考。若有占用，请结束对应窗口的任务。查看历史可用助手的「聊天记录」。"
+
+    def live_status(self):
+        if not self.probe_lock.acquire(blocking=False):
+            return "正在检查共享服务，请稍后再试。"
+        try:
+            if ensure_project()!=self.folder:
+                return "固定项目目录不符，已取消检查。"
+            roles,bindings,states=self.binding_status()
+            loaded=live.probe(self.bot.codex_path(),self.folder,bindings)
+            for role in bindings:
+                states[role]="已加载" if role in loaded else "未加载"
+            rows=[f"{label} · {states[role]}" for role,label in roles.items()]
+            return ("共享服务可连接，Codex 数据目录一致。\n\n"+"\n".join(rows)+
+                    "\n\n加载状态仅代表该服务的内存快照。桌面侧栏和写入权限需另行确认。"
+                    "\n助手继续使用独立连接。发 /sessions 查看占用。")
+        except live.DifferentHome:
+            return "共享服务的 Codex 数据目录不符或无法核实，已停止检查。助手继续使用独立连接。"
+        except Exception:
+            return ("未能连接或核实共享服务。桌面客户端可能使用独立连接。助手仍按原方式工作。"
+                    "\n\n本机写锁检查\n"+self.session_status())
+        finally:
+            self.probe_lock.release()
+
+    def send_live_status(self,mid):
+        try:
+            self.send_card(mid,card("共享服务 · 只读检查",self.live_status()))
+        except Exception:
+            self.bot.notify("reply_error")
 
     def stop(self):
         with self.lock:
@@ -340,6 +391,9 @@ class Bridge:
             return self.control(mid)
         if text in ("/sessions","会话状态"):
             return self.send_card(mid,card("会话占用",self.session_status()))
+        if text in ("/live","共享状态"):
+            threading.Thread(target=self.send_live_status,args=(mid,),daemon=True).start()
+            return
         if text=="/topology":
             return self.topology.open(mid,background=True)
         if text=="/cards":
@@ -350,7 +404,7 @@ class Bridge:
             text=" ".join(text.split(maxsplit=1))
         elif cmd in ("/team","/team!"):
             return self.bot.reply(mid,"请在 /team 后面加空格和问题。")
-        elif cmd.startswith("/"):
+        elif cmd.startswith("/") and text!="/card":
             return self.bot.reply(mid,"指令未识别，请检查空格或发送「帮助」。未执行任务。")
         with self.lock:
             busy=self.managing or bool(self.run_id)
@@ -363,6 +417,8 @@ class Bridge:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
         threading.Thread(target=self.execute,args=(mid,text,self.models.snapshot()),daemon=True).start()
+        if text!="/card":
+            threading.Thread(target=self.acknowledge,args=(mid,),daemon=True).start()
 
     def run_model(self,mid,text,settings):
         engine=self.engine()
