@@ -74,7 +74,7 @@ win = tk.Tk()
 win.withdraw()
 win.iconbitmap(default=str(tray.ICON))
 window_icons = tray.window_icons(win)
-win.title("飞书助手 · Feishu Codex 4.0 Alpha 2")
+win.title("飞书助手 · Feishu Codex 4.0 Alpha 3")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -89,6 +89,7 @@ app_name = ""
 last_reply = "等待第一条消息"
 secret_visible = False
 notification = None
+icon_enabled = smoke or (bot.root/"tray.enabled").exists()
 hidden_windows = []
 was_zoomed = False
 
@@ -152,8 +153,8 @@ def to_tray():
     global was_zoomed
     if closing or win.state()=="withdrawn":
         return
-    if not notification or not notification.show():
-        status.configure(text="系统托盘不可用，已改为最小化到任务栏。",fg=muted)
+    if not notification or (icon_enabled and not notification.show() and not web):
+        status.configure(text="后台入口不可用，已改为最小化到任务栏。",fg=muted)
         win.iconify()
         return
     was_zoomed=win.state()=="zoomed"
@@ -178,7 +179,8 @@ def install_tray():
     try:
         name=tray.CLASS+(".test."+str(os.getpid()) if smoke else "")
         notification=tray.Tray(restore_window,exit_app,name)
-        notification.show()
+        if icon_enabled:
+            notification.show()
         if not smoke:
             win.after(3000,retry_tray)
     except OSError:
@@ -186,7 +188,7 @@ def install_tray():
 
 def retry_tray():
     if not closing and notification:
-        if not notification.visible:
+        if icon_enabled and not notification.visible:
             notification.show()
         win.after(15000,retry_tray)
 
@@ -238,7 +240,7 @@ with Image.open(tray.ICON.with_suffix(".png")) as artwork:
     logo_image=ImageTk.PhotoImage(artwork.resize((px(38),px(38)),Image.Resampling.LANCZOS))
 logo = tk.Label(header,image=logo_image,bd=0,highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
-text(header,"Feishu Codex  4.0 Alpha 2",14,white,True).pack(side="left")
+text(header,"Feishu Codex  4.0 Alpha 3",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -486,7 +488,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 4.0 Alpha 2")
+    win.title("飞书助手 · Feishu Codex 4.0 Alpha 3")
     win.focus_set()
 
 def show_flow():
@@ -517,7 +519,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 4.0 Alpha 2")
+    win.title("流水线拓扑 · Feishu Codex 4.0 Alpha 3")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -535,7 +537,7 @@ handoff_button.pack(side="left",expand=True)
 link(controls,"打开 Codex 项目",open_project).pack(side="left",expand=True)
 link(controls,"停止任务",lambda:bot.bridge and bot.bridge.stop()).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
-line(home,"点 × 隐藏到系统托盘，机器人继续运行。点托盘图标打开网页，右键可恢复窗口。",9,muted,gap=12)
+line(home,"点 × 后机器人继续运行。双击 FeishuCodex.exe 重新打开网页控制台。",9,muted,gap=12)
 status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
 bottom=box(dashboard,paper,20,8)
@@ -610,6 +612,7 @@ def update(event):
         activity.configure(text="上次回复   "+time.strftime("%H:%M:%S"),fg=green)
 
 def poll():
+    global icon_enabled
     if notification:
         notification.dispatch()
         if closing:
@@ -618,6 +621,15 @@ def poll():
         event=events.get_nowait()
         if event=="native":
             restore_window()
+        elif event=="exit":
+            close()
+            return
+        elif event in ("icon_on","icon_off") and notification:
+            icon_enabled=event=="icon_on"
+            if icon_enabled:
+                notification.show()
+            else:
+                notification.hide()
         else:
             update(event)
     if bot.bridge:
@@ -736,6 +748,21 @@ if smoke:
                 win.update_idletasks()
                 assert win.state()=="normal" and notification.visible and not closing
             print("OK: Windows tray, restore and second launch signal")
+            icon_enabled=False
+            notification.hide()
+            notification.open_web=Mock()
+            to_tray()
+            assert win.state()=="withdrawn" and not notification.visible
+            assert tray.restore_existing(notification.name)
+            win.update()
+            notification.dispatch()
+            notification.open_web.assert_called_once_with()
+            assert win.state()=="withdrawn" and not notification.visible
+            notification.open_web=None
+            icon_enabled=True
+            restore_window()
+            win.update_idletasks()
+            print("OK: hidden background instance reopens web console")
         else:
             print("Windows notification area unavailable")
         dialog.destroy()
@@ -759,7 +786,7 @@ else:
     mutex=ctypes.windll.kernel32.CreateMutexW(None,False,"Local\\FeishuCodexDesktop_v1")
     if ctypes.windll.kernel32.GetLastError()==183:
         if not tray.restore_existing():
-            messagebox.showinfo("Feishu Codex","应用已在运行，请查看右下角系统托盘或任务栏。")
+            messagebox.showinfo("Feishu Codex","后台已启动，请稍后再次双击打开网页控制台。")
     else:
         install_tray()
         try:
@@ -780,12 +807,14 @@ else:
         else:
             ident.focus_set()
         try:
-            web=WebServer(Console(bot,lambda: online,lambda: events.put("native")))
+            toggle=(lambda enabled: events.put("icon_on" if enabled else "icon_off")) if notification else None
+            web=WebServer(Console(bot,lambda: online,lambda: events.put("native"),
+                                  request_exit=lambda:events.put("exit"),set_icon=toggle))
         except OSError:
             web=None
         if web and notification:
             notification.open_web=open_console
-        if not (paired and web and notification and notification.visible):
+        if not (paired and web and notification):
             win.deiconify()
         elif "--background" not in sys.argv:
             open_console()

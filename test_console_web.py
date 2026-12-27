@@ -23,6 +23,7 @@ class ConsoleTests(TestCase):
         self.b.state().write_text(str(uuid.uuid4()))
         self.b.state("review").write_text(str(uuid.uuid4()))
         self.panel=Console(self.bot,lambda:True,Mock())
+        self.panel.monitor.snapshot=Mock(return_value={})
         self.http=WebServer(self.panel)
         self.addCleanup(self.http.close)
 
@@ -61,6 +62,37 @@ class ConsoleTests(TestCase):
         self.panel.show_native.assert_not_called()
         self.assertEqual(self.request("/api/native",{})[0],200)
         self.panel.show_native.assert_called_once()
+
+    def test_tray_opt_in_and_idle_exit(self):
+        self.panel.set_icon=Mock()
+        self.panel.request_exit=Mock()
+        self.assertFalse(self.panel.snapshot(self.b)["tray"])
+        for enabled in (True,False):
+            self.assertEqual(self.request("/api/tray",{"enable":enabled})[0],200)
+            self.panel.set_icon.assert_called_with(enabled)
+            self.assertEqual(self.panel.snapshot(self.b)["tray"],enabled)
+        self.b.run_id="active"
+        self.assertEqual(self.request("/api/exit",{"confirmed":True})[0],409)
+        self.b.run_id=""
+        self.assertEqual(self.request("/api/exit",{})[0],409)
+        self.panel.request_exit.assert_not_called()
+        self.assertEqual(self.request("/api/exit",{"confirmed":True})[0],200)
+        self.panel.request_exit.assert_called_once()
+        self.assertTrue(self.b.managing)
+
+    def test_split_activity_owner_and_missing_snapshot(self):
+        self.panel.monitor.snapshot.return_value={self.b.sid():("idle",False)}
+        with patch("console_web.owner_kind",side_effect=["desktop","external"]):
+            main,review=self.panel.snapshot(self.b)["roles"]
+        self.assertEqual((main["ownerLabel"],main["status"]),("桌面已加载","空闲"))
+        self.assertEqual((review["ownerLabel"],review["status"]),("其他程序占用","检查中"))
+
+    def test_refuse_unconfirmed_or_changed_desktop_targets(self):
+        for confirmed,targets in ((False,["main"]),(True,["review"]),("yes",["main"])):
+            code,_=self.request("/api/submit",dict(mode="single",role="main",text="hi",
+                    transport="desktop",confirmed=confirmed,targets=targets))
+            self.assertEqual(code,409)
+        self.assertFalse(self.b.run_id)
 
     def test_web_prompt_cannot_switch_or_trigger_feishu(self):
         b=self.b

@@ -4,11 +4,13 @@ import os
 import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from pipeline import STATES, node_info
-from server import writer_status
+from desktop_queue import activity, local_projects, owner_kind
+from server import MissingRecord
 
 ROOT=Path(__file__).resolve().parent
 FILES={"/":("web/index.html","text/html; charset=utf-8"),
@@ -38,12 +40,83 @@ def startup(enable=None):
         return old==command
 
 
+class ActivityMonitor:
+    """Coalesce polling tabs. Keep a single read-only client while the page is active."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.wake=threading.Event()
+        self.running=self.closed=False
+        self.request=None
+        self.cache={}
+        self.updated=0
+
+    def snapshot(self,b,ids):
+        now=time.monotonic()
+        with self.lock:
+            if ids and not self.closed:
+                self.request=(b,tuple(ids.values()))
+                if now-self.updated>=2 or any(sid not in self.cache for sid in ids.values()):
+                    self.wake.set()
+                    if not self.running:
+                        self.running=True
+                        threading.Thread(target=self.run,daemon=True).start()
+            return self.cache if now-self.updated<10 else {}
+
+    def run(self):
+        try:
+            with self.lock:
+                bridge=self.request[0]
+            with bridge.lookup() as reader:
+                while self.wake.wait(12):
+                    with self.lock:
+                        self.wake.clear()
+                        b,ids=self.request
+                        if self.closed or b is not bridge:
+                            return
+                    projects=local_projects(reader)
+                    result={}
+                    for sid in ids:
+                        try:
+                            result[sid]=activity(reader,sid,projects)
+                        except MissingRecord:
+                            result[sid]=("invalid",False)
+                        except Exception:
+                            result[sid]=("unknown",False)
+                    with self.lock:
+                        self.cache=result
+                        self.updated=time.monotonic()
+                        if self.closed or reader.proc.poll() is not None:
+                            return
+        except Exception:
+            with self.lock:
+                self.cache={sid:("unknown",False) for sid in self.request[1]}
+                self.updated=time.monotonic()
+        finally:
+            with self.lock:
+                self.running=False
+
+    def close(self):
+        with self.lock:
+            self.closed=True
+            self.wake.set()
+
+
+OWNER={"desktop":"桌面已加载","free":"未加载","assistant":"助手已加载",
+       "external":"其他程序占用","unknown":"归属未知","missing":"未绑定"}
+ACTIVITY={"idle":"空闲","queued":"等待执行","running":"正在处理","unknown":"状态未知",
+          "checking":"检查中","invalid":"会话异常"}
+
+
 class Console:
-    def __init__(self,bot,connection,show_native):
+    def __init__(self,bot,connection,show_native,*,request_exit=None,set_icon=None):
         self.bot=bot
         self.connection=connection
         self.show_native=show_native
+        self.request_exit=request_exit
+        self.set_icon=set_icon
+        self.icon_pref=bot.root/"tray.enabled"
         self.slow=threading.BoundedSemaphore(1)
+        self.monitor=ActivityMonitor()
 
     def snapshot(self,b):
         try:
@@ -51,6 +124,7 @@ class Console:
         except OSError:
             boot=None
         result=dict(online=self.connection(),paired=bool(b),startup=boot,roles=[],task=None,
+                    tray=self.icon_pref.exists() if self.set_icon else None,
                     project=self.bot.work.name,folder=str(self.bot.work),running=False)
         if not b:
             return result
@@ -59,12 +133,19 @@ class Console:
             server=b.server
             pid=server.proc.pid if server and server.proc.poll() is None else None
             models=b.models.snapshot()
+            observed=self.monitor.snapshot(b,ids)
             for k,label in roles.items():
+                sid=ids.get(k)
+                owner=owner_kind(sid,pid) if sid else "missing"
+                phase,queued=observed.get(sid,("checking",False)) if sid else ("invalid",False)
+                status=ACTIVITY[phase] if sid else states[k]
+                if phase=="running" and queued:
+                    status+=" · 有排队"
                 model=models.get(k,{})
                 duty=b.agents.members[k]["duty"] if k in b.agents.members else ("调度与汇总" if k=="main" else "独立检查")
                 result["roles"].append(dict(key=k,name=label,duty=duty,custom=k in b.agents.members,
                     selected=k==b.agents.current,model=model.get("model","沿用会话设置"),effort=model.get("effort",""),
-                    bound=k in ids,status=writer_status(ids[k],pid) if k in ids else states[k]))
+                    bound=bool(sid),owner=owner,ownerLabel=OWNER[owner],activity=phase,status=status))
             result.update(phase=b.phase,running=bool(b.run_id),managing=b.managing,
                           pending=bool(b.pending),receipt=b.receipts.describe(),answer=b.web_answer)
             row=b.flow.read()
@@ -75,7 +156,7 @@ class Console:
                 route=list(row["route"])
                 if row["states"]["gate"]!="idle" and "gate" not in route:
                     route.insert(-1,"gate")
-                result["task"]=dict(number=row["number"],mode=row["mode"],source=row["source"],
+                result["task"]=dict(number=row["number"],mode=row["mode"],source=row["source"],desktop=row.get("desktop",False),
                     clock=row["clock"],nodes=[dict(name=labels[k],state=row["states"][k],
                     label=STATES[row["states"][k]]) for k in route],
                     events=[[t,labels[k],m] for t,k,m in row["events"][-30:]],cards=row["cards"])
@@ -88,6 +169,21 @@ class Console:
         if path=="/api/native":
             self.show_native()
             return {}
+        if path=="/api/exit" and self.request_exit and data.get("confirmed") is True:
+            if b:
+                with b.lock:
+                    if b.run_id or b.managing:
+                        raise ValueError("仍有任务在处理，请等任务结束后再退出。")
+                    b.managing=True
+            self.request_exit()
+            return {"exiting":True}
+        if path=="/api/tray" and self.set_icon and type(data.get("enable")) is bool:
+            if data["enable"]:
+                self.icon_pref.touch()
+            else:
+                self.icon_pref.unlink(missing_ok=True)
+            self.set_icon(data["enable"])
+            return {}
         if not b:
             raise ValueError("请先在助手窗口完成配对。")
         if path=="/api/startup" and type(data.get("enable")) is bool:
@@ -99,7 +195,8 @@ class Console:
             return {}
         role=data.get("role")
         if path=="/api/submit" and isinstance(role,str):
-            return {"number":b.submit_web(data.get("mode"),role,data.get("text"))}
+            return {"number":b.submit_web(data.get("mode"),role,data.get("text"),
+                transport=data.get("transport","direct"),confirmed=data.get("confirmed"),targets=data.get("targets"))}
         if path in ("/api/history","/api/probe"):
             if not self.slow.acquire(blocking=False):
                 raise ValueError("已有查询正在进行，请稍后再试。")
@@ -159,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             length=self.headers.get("Content-Length","")
             if "Transfer-Encoding" not in self.headers and length.isascii() and length.isdigit() and len(length)<=5 and int(length)<=32768:
                 self.rfile.read(int(length))
-            return self.respond(403,{"error":"请从托盘重新打开控制台。"})
+            return self.respond(403,{"error":"请双击 FeishuCodex.exe 重新打开控制台。"})
         try:
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=32768:
@@ -194,5 +291,6 @@ class WebServer(ThreadingHTTPServer):
         os.startfile("http://"+self.host+"/#"+self.token)
 
     def close(self):
+        self.console.monitor.close()
         self.shutdown()
         self.server_close()

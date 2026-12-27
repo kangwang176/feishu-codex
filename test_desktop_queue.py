@@ -7,7 +7,7 @@ import threading
 import uuid
 
 from bridge import Bridge
-from desktop_queue import DesktopQueue, extract
+from desktop_queue import DesktopQueue, extract, activity, owner_kind
 from live import HandoffError
 from server import WrongProject,MissingRecord
 
@@ -71,6 +71,57 @@ class QueueTests(TestCase):
             return Mock(start=lambda:target(*args))
         with patch("bridge.threading.Thread",side_effect=inline),patch.object(b.stopped,"wait",return_value=False):
             b.submit("mid",text)
+
+    def test_activity_no_writes_or_message_bodies(self):
+        for turns,queue,expected in [([turn()],[],"idle"),([turn()],[{}],"queued"),
+                                     ([turn(status="inProgress")],[{}],"running")]:
+            self.result,self.waiting=turns,queue
+            self.assertEqual(activity(self.s,self.b.sid(),{"p"}),(expected,bool(queue)))
+        for call in self.s.rpc.call_args_list:
+            self.assertIn(call.args[0],("thread/read","thread/queue/list","thread/turns/list"))
+            if call.args[0]=="thread/turns/list":
+                self.assertEqual(call.kwargs["itemsView"],"notLoaded")
+        self.assertEqual(activity(self.s,self.b.sid(),{"other"}),("invalid",False))
+
+    def test_owner_classification(self):
+        for pids,expected in [(None,"unknown"),(set(),"free"),({5},"assistant"),({8,9},"external")]:
+            with patch("desktop_queue.writer_processes",return_value=pids):
+                self.assertEqual(owner_kind(self.b.sid(),5),expected)
+
+    def web(self,mode,role,targets):
+        def inline(target,args,daemon):
+            return Mock(start=lambda:target(*args))
+        self.b.approval=Mock(side_effect=AssertionError("web cannot use Feishu approvals"))
+        with patch("bridge.threading.Thread",side_effect=inline),patch.object(self.b.stopped,"wait",return_value=False):
+            self.b.submit_web(mode,role,"验算",transport="desktop",confirmed=True,targets=targets)
+        self.b.approval.assert_not_called()
+        self.b.bot.reply.assert_not_called()
+        self.b.bot.check_reply_auth.assert_not_called()
+        self.s.reserve.assert_not_called()
+        self.assertTrue(self.b.flow.read()["desktop"])
+        self.assertEqual(self.b.flow.read()["source"],"网页")
+        self.assertEqual(self.b.agents.current,"main")
+
+    def test_web_desktop_ask_preserves_selection(self):
+        self.web("single","review",["review"])
+        self.assertEqual([m["threadId"] for m in self.messages],[self.b.sid("review")])
+        self.assertEqual(self.b.web_answer["text"],"draft")
+
+    def test_web_desktop_pair(self):
+        b=self.b
+        sid=str(uuid.uuid4())
+        b.agents.members["风控员"]=dict(file=str(uuid.uuid4()),id=sid,duty="核验")
+        Path(str(b.prefix)+"-agent-"+b.agents.members["风控员"]["file"]).write_text(sid)
+        self.web("pair","风控员",["风控员","review"])
+        self.assertEqual([m["threadId"] for m in self.messages],[sid,b.sid("review"),sid])
+        self.assertIn("复核通过",b.web_answer["text"])
+
+    def test_web_desktop_team_busy_never_falls_back(self):
+        self.waiting=[{}]
+        self.web("team","",["main","review"])
+        self.assertFalse(self.messages)
+        self.assertIsNone(self.b.web_answer)
+        self.assertEqual(self.b.flow.read()["states"]["server"],"fail")
 
     def test_team_waits_for_owner_and_correlates_all_turns(self):
         self.submit("/desktop team 验算")

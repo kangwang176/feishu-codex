@@ -3,7 +3,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import json, threading, secrets, uuid, time
 import live
-from desktop_queue import DesktopQueue
+from desktop_queue import DesktopQueue, desktop_owner
 from requests.exceptions import Timeout as RequestTimeout
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
@@ -223,8 +223,10 @@ class Bridge:
         roles,bindings,states=self.binding_status()
         for role,sid in bindings.items():
             states[role]=writer_status(sid,pid)
+            if states[role]=="其他进程占用" and desktop_owner(sid):
+                states[role]="桌面已加载"
         rows=[f"{label} · {states[role]}" for role,label in roles.items()]
-        return "\n".join(rows)+"\n\n仅供参考。若有占用，请结束对应窗口的任务。查看历史可用助手的「聊天记录」。"
+        return "\n".join(rows)+"\n\n这里只显示会话归属。桌面已加载的角色空闲时可用 /desktop，任务和队列状态请看网页控制台。"
 
     def live_status(self):
         if not self.probe_lock.acquire(blocking=False):
@@ -545,7 +547,7 @@ class Bridge:
                 self.stopped.clear()
                 self.phase="准备中"
                 route=text.split(" ",1)[1] if cmd in ("/live","/desktop") and parts[1]!="ask" else None
-                self.flow.begin("/"+route if route else text,self.agents.members,self.agents.current)
+                self.flow.begin("/"+route if route else text,self.agents.members,self.agents.current,desktop=cmd=="/desktop")
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
@@ -573,8 +575,11 @@ class Bridge:
         return self.server.handoff(sid,state,"仅做文字问答，不调用工具，不读取文件。\n"+prompt,
                                    self.stopped,progress)
 
-    def submit_web(self,mode,role,question):
+    def submit_web(self,mode,role,question,*,transport="direct",confirmed=None,targets=None):
         """Share the Feishu scheduler, never its credentials or approval callbacks."""
+        if transport not in ("direct","desktop"):
+            raise ValueError("不支持该执行方式。")
+        desktop=transport=="desktop"
         if not isinstance(question,str) or not 0<len(question.strip())<=6000:
             raise ValueError("请输入 1 到 6000 字。")
         question=question.strip()
@@ -594,10 +599,17 @@ class Bridge:
                 raise ValueError("请重新选择已绑定角色。")
             if not all(self.sid(k) for k in roles):
                 raise ValueError("有角色尚未绑定，请先在飞书初始化。")
+            if desktop:
+                if confirmed is not True or targets!=roles:
+                    raise ValueError("请核对本次桌面任务的参与者并重新确认。")
+                if len(question)>1200 or any(c in question for c in '\u202e\u202d\u2066\u2067\u2068\u2069'):
+                    raise ValueError("桌面任务请限制在 1200 字内，且不使用双向控制符。")
             self.run_id=secrets.token_urlsafe(20)
             self.stopped.clear()
             self.phase="准备中"
-            self.flow.begin(text,self.agents.members,roles[0],web=True)
+            self.flow.begin(text,self.agents.members,roles[0],web=True,desktop=desktop)
+            if desktop:
+                text="/desktop "+("ask "+question if mode=="single" else text[1:])
             self.web_answer=None
             number=self.flow.seq
             try:
@@ -657,7 +669,7 @@ class Bridge:
             if desktop:
                 dispatch.preflight([(self.agents.roles[k],self.state(k),self.sid(k)) for k in roles])
                 roster="、".join(label for label,_ in participants)
-                if not self.approval(mid,desktop=roster+"\n"+text):
+                if web_role is None and not self.approval(mid,desktop=roster+"\n"+text):
                     return "未确认桌面任务，未投递。"
             elif shared:
                 engine.reserve_loaded([(self.state(k),self.sid(k)) for k in roles],self.stopped)

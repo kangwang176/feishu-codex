@@ -7,7 +7,7 @@
 </head>
 <body>
 <aside>
-<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.0 α2</small></div></div>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.0 α3</small></div></div>
 <nav>
 <button data-page="home"><i data-icon="home"></i>工作台</button>
 <button data-page="agents"><i data-icon="users"></i>智能体</button>
@@ -23,22 +23,22 @@
 <section id="home">
 <h1>工作台</h1>
 <div class="metrics">
-<article><span>任务状态</span><strong id="phase">—</strong></article>
+<article><span>助手任务</span><strong id="phase">—</strong></article>
 <article><span>已绑定智能体</span><strong id="count">—</strong></article>
-<article><span>其他进程占用</span><strong id="locked">—</strong></article>
+<article><span>桌面已加载</span><strong id="loaded">—</strong></article>
 </div>
 <article class="compose">
-<h2>发起任务</h2>
+<div class="line"><h2>发起任务</h2><label>执行方式　<select id="transport"><option value="direct">助手直连</option><option value="desktop">Windows 桌面队列</option></select></label></div>
 <div id="modes"><button data-mode="single">单人对话</button><button data-mode="pair">指定复核</button><button data-mode="team">全员协作</button></div>
 <div class="line"><select id="role" aria-label="起草角色"></select><span id="participants"></span></div>
 <textarea id="prompt" maxlength="6000" placeholder="输入问题或需要复核的方案…" aria-label="任务内容"></textarea>
-<div class="line"><small>仅文字问答 · 使用 Codex 额度 · 结果只回到本机网页</small><button class="primary" id="send">发送任务 <i data-icon="send"></i></button></div>
+<div class="line"><small id="scope">仅文字问答 · 使用 Codex 额度 · 结果只回到本机网页</small><button class="primary" id="send"><span id="sendLabel">发送任务</span> <i data-icon="send"></i></button></div>
 <p id="hint"></p>
 </article>
 <article id="answer" hidden><h2 id="answerTitle"></h2><pre id="answerBody"></pre></article>
 <article><div class="line"><h2>最近任务</h2><button id="details">查看拓扑 →</button></div><div id="recent"></div></article>
 </section>
-<section id="agents" hidden><h1>智能体</h1><p>选择角色查看记录或在网页发起对话。飞书当前的私聊对象保持不变。</p><div id="roster"></div>
+<section id="agents" hidden><h1>智能体</h1><p>已在 Windows Codex 中打开的角色可用桌面队列。网页对话不会切换飞书私聊对象。</p><div id="roster"></div>
 <article><h2>成员管理</h2><p>在已绑定的飞书私聊中发送指令。只有本人能创建或归档成员。</p>
 <pre>/agents
 /new 名称 职责
@@ -55,7 +55,9 @@
 <article><div class="line"><h2>飞书机器人</h2><button id="native">打开助手窗口</button></div>
 <p id="bind"></p><p>配对与凭据由 Windows 助手管理。审批仅限已绑定的飞书私聊。</p>
 <div class="line"><label for="boot">登录 Windows 后自动在后台运行</label><input type="checkbox" id="boot"></div>
-<p>关闭网页不会停止助手。需要退出时请右键点击系统托盘图标。</p></article>
+<div class="line"><label for="tray">在 Windows 右下角显示托盘图标</label><input type="checkbox" id="tray"></div>
+<p>关闭网页后机器人继续运行。双击 FeishuCodex.exe 即可重新打开控制台。</p>
+<div class="line"><small id="exitNote">退出后机器人将离线，保留配对和聊天记录。</small><button id="exit">退出后台</button></div></article>
 <article><h2>固定项目</h2><pre id="folder"></pre><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
 <p>只检查本机控制接口与已加载角色，不会启动共享服务或改变会话。</p><pre id="diagnosis" hidden></pre></article>
 </section>

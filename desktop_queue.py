@@ -12,7 +12,10 @@ from server import MissingRecord, WrongProject, writer_processes
 
 def desktop_owner(sid):
     """Fail closed unless one packaged Windows Codex process holds the file."""
-    pids=writer_processes(sid)
+    return packaged_owner(writer_processes(sid))
+
+
+def packaged_owner(pids):
     if not pids or len(pids)!=1:
         return None
     pid=next(iter(pids))
@@ -34,6 +37,44 @@ def desktop_owner(sid):
     finally:
         kernel.CloseHandle(handle)
     return None
+
+
+def owner_kind(sid,assistant_pid):
+    holders=writer_processes(sid)
+    if holders is None:
+        return "unknown"
+    if not holders:
+        return "free"
+    if assistant_pid in holders:
+        return "assistant"
+    return "desktop" if packaged_owner(holders) else "external"
+
+
+def activity(reader,sid,projects):
+    """Read only metadata. The reader does not subscribe to the thread."""
+    info=reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
+    if (info["id"]!=sid or info.get("ephemeral") or not info.get("cwd")
+            or Path(info["cwd"]).resolve()!=reader.folder or info.get("projectId") not in projects):
+        return "invalid",False
+    turns=reader.rpc("thread/turns/list",threadId=sid,limit=1,sortDirection="desc",
+                     itemsView="notLoaded")["data"]
+    queued=bool(reader.rpc("thread/queue/list",threadId=sid,limit=1)["data"])
+    running=(info.get("status") or {}).get("type")=="active" or any(t["status"]=="inProgress" for t in turns)
+    return ("running" if running else "queued" if queued else "idle"),queued
+
+
+def local_projects(reader):
+    cursor=None
+    projects=set()
+    for _ in range(32):
+        page=reader.rpc("project/list",limit=100,cursor=cursor)
+        for p in page["data"]:
+            if len(p["roots"])==1 and Path(p["roots"][0]["path"]).resolve()==reader.folder:
+                projects.add(p["id"])
+        cursor=page.get("nextCursor")
+        if not cursor:
+            break
+    return projects
 
 
 def extract(turns,cid,prompt):
@@ -71,16 +112,8 @@ class DesktopQueue:
                 raise MissingRecord()
             self.roles[state]=(label,sid)
             self.check(state)
-        cursor=None
-        for _ in range(32):
-            page=self.reader.rpc("project/list",limit=100,cursor=cursor)
-            for p in page["data"]:
-                if p["id"]==self.project and len(p["roots"])==1 and Path(p["roots"][0]["path"]).resolve()==self.reader.folder:
-                    return
-            cursor=page.get("nextCursor")
-            if not cursor:
-                break
-        raise WrongProject()
+        if self.project not in local_projects(self.reader):
+            raise WrongProject()
 
     def recent(self,sid):
         return self.reader.rpc("thread/turns/list",threadId=sid,limit=4,
