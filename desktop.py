@@ -111,7 +111,7 @@ def portal():
 
 def help_user():
     messagebox.showinfo("第一次使用", "1. 在飞书开发者后台创建自建应用，添加机器人。\n\n"
-        "2. 开通「读取用户发给机器人的单聊消息」和「以应用的身份发消息」。\n\n"
+        "2. 开通「读取用户发给机器人的单聊消息」和「以应用的身份发消息」。图形拓扑还需「获取与上传图片或文件资源」。\n\n"
         "3. 复制「凭证与基础信息」里的两项凭据到本窗口，点击连接。\n\n"
         "4. 在「事件与回调」保存长连接，添加「接收消息」，只向本人发布。\n\n"
         "5. 去飞书私聊机器人，发送本机显示的配对码。")
@@ -475,6 +475,8 @@ if smoke:
     verify()
     from types import SimpleNamespace
     from pipeline import Pipeline
+    from mission import graph_key, render_png
+    assert render_png(graph_key(None)).startswith(b"\x89PNG")
     demo=SimpleNamespace(flow=Pipeline(),folder=bot.work,stopped=threading.Event())
     bot.bridge=demo
     show_flow()

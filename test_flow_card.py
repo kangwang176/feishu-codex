@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from mission import graph_key, render_png
 from bridge import Bridge
 
 
@@ -22,7 +23,10 @@ class DashboardTest(TestCase):
         self.panel = self.b.topology
         self.sent = []
         self.b.send_card = lambda mid,data:self.sent.append(data)
-        self.b.submit("msg","/topology")
+        upload_mock = patch("flow_card.upload",return_value="img_test")
+        self.upload = upload_mock.start()
+        self.addCleanup(upload_mock.stop)
+        self.panel.open("msg")
         self.token = self.panel.token
 
     def begin(self, text="/team private"):
@@ -45,14 +49,17 @@ class DashboardTest(TestCase):
         data = json.loads(req.body.content)
         self.assertNotIn("private",req.body.content)
         self.assertTrue(data["config"]["update_multi"])
-        self.assertEqual(action(data,"main")["target"],"main")
+        self.assertEqual(data["elements"][0]["img_key"],"img_test")
+        self.assertEqual(data["elements"][0]["tag"],"img")
+        self.assertEqual(action(self.click(data,"nodes"),"main")["target"],"main")
+        self.click(data,"refresh")
         self.panel.update(self.token,"card-id")
         patch.assert_called_once()
         self.b.flow.step("review","独立复核中")
         self.b.flow.step("main","收到复核")
         self.b.flow.step("review","检查修订稿")
         self.assertIn("主会话 → 独立复核",str(self.click(data,"links")))
-        self.assertIn("检查修订稿",str(self.click(data,"review")))
+        self.assertIn("检查修订稿",str(self.click(self.click(data,"nodes"),"review")))
         self.b.flow.finish("done","结束")
         self.panel.update(self.token,"card-id")
         self.assertEqual(patch.call_count,2)
@@ -66,11 +73,11 @@ class DashboardTest(TestCase):
         self.assertFalse(self.b.stopped.is_set())
         self.b.flow.finish("done","ok")
         self.begin("普通问题")
-        self.assertRaises(KeyError,action,self.panel.snapshot(),"review")
+        self.assertRaises(KeyError,action,self.click(self.panel.snapshot(),"nodes"),"review")
         self.b.callback("demo",old)
         self.assertFalse(self.b.stopped.is_set())
         old = action(self.panel.snapshot(),"stop")
-        self.b.submit("next","/topology")
+        self.panel.open("next")
         self.assertFalse(self.panel.update(self.token,"card-id"))
         self.b.callback("demo",old)
         self.assertFalse(self.b.stopped.is_set())
@@ -105,3 +112,46 @@ class DashboardTest(TestCase):
         self.panel.until=0
         self.assertFalse(self.panel.update(self.token,"card-id"))
         self.assertIsInstance(self.panel.click(action(self.sent[0],"refresh")),str)
+
+    def test_graph_excludes_text_and_caches_uploads(self):
+        self.begin()
+        self.panel.update(self.token,"id")
+        self.assertEqual(self.upload.call_count,2)
+        key = graph_key(self.b.flow.read())
+        self.b.flow.step("in","收到私聊")
+        self.panel.update(self.token,"id")
+        self.assertEqual(self.upload.call_count,2)
+        self.assertEqual(key,graph_key(self.b.flow.read()))
+        self.assertNotIn("private",repr(key))
+        self.assertNotIn("收到私聊",repr(key))
+        self.assertTrue(render_png(key).startswith(b"\x89PNG"))
+
+    def test_permission_failure_recover_on_refresh(self):
+        self.begin()
+        self.upload.side_effect=RuntimeError(99991672)
+        self.assertTrue(self.panel.update(self.token,"id"))
+        data=self.panel.snapshot()
+        self.assertIn("im:resource",str(data))
+        self.assertNotIn("img_test",str(data))
+        self.upload.side_effect=None
+        self.click(data,"refresh")
+        self.panel.update(self.token,"id")
+        self.assertEqual(self.panel.snapshot()["elements"][0]["tag"],"img")
+
+    def test_no_stale_image_during_upload(self):
+        self.begin()
+        def race(client,key):
+            self.b.flow.step("main","准备")
+            return "obsolete"
+        self.upload.side_effect=race
+        self.panel.update(self.token,"id")
+        self.assertNotIn("obsolete",str(self.panel.snapshot()))
+        self.upload.side_effect=None
+        self.panel.update(self.token,"id")
+        self.assertIn("img_test",str(self.panel.snapshot()))
+
+    def test_submit_topology_is_not_a_model_task(self):
+        with patch.object(self.panel,"open") as launch:
+            self.b.submit("m","/topology")
+            launch.assert_called_once_with("m",background=True)
+        self.assertIsNone(self.b.flow.read())

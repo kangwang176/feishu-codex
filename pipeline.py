@@ -73,6 +73,7 @@ class Pipeline:
             row["states"][key] = state
             events = row["events"]
             if not events or events[-1][1:] != (key, message):
+                row["elapsed"] = int(monotonic()-row["start"])
                 events.append((strftime("%H:%M:%S"), key, message))
                 del events[:-100]
 

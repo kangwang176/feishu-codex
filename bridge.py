@@ -207,7 +207,7 @@ class Bridge:
         if text=="/status":
             return self.control(mid)
         if text=="/topology":
-            return self.topology.open(mid)
+            return self.topology.open(mid,background=True)
         if text=="/cards":
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":

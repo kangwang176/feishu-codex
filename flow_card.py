@@ -7,9 +7,8 @@ from time import monotonic, sleep
 
 from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
 from pipeline import NODES, STATES
+from mission import graph_key, upload
 
-DOT = dict(idle="⚪", next="⚪", run="🔵", wait="🟠", done="🟢",
-           stop="🟠", skip="⚪", fail="🔴")
 THEME = dict(done="green", wait="orange", fail="red", stop="grey")
 
 
@@ -26,58 +25,36 @@ def fingerprint(data):
     return sha256(json.dumps(data,ensure_ascii=False).encode()).digest()
 
 
-def render(row, token, focus="", run="", pending=None, stopping=False):
+def render(row, token, focus="", run="", pending=None, stopping=False, image_key=None, error=""):
     states = row["states"] if row else dict.fromkeys(NODES, "idle")
     current = row["current"] if row else None
     state = states.get(current, "idle")
     active = bool(run and row and row["end"] is None and not stopping)
     edges = row["edges"] if row else []
-    last = row.get("last_edge") if row else None
 
     def button(title, target, kind="default", **data):
         return dict(tag="button", type=kind, text=dict(tag="plain_text",content=title),
                     value=dict(topology=token, target=target, **data))
 
-    def node(key):
-        s = states[key]
-        style = "danger" if s=="fail" else "primary" if s in ("wait","run") or key==focus else "default"
-        return button(DOT[s]+" "+NODES[key][0], key, style)
-
-    def pair(a,b):
-        forward, reverse = (a,b) in edges, (b,a) in edges
-        arrow = "⇄" if forward and reverse else "←" if reverse else "→"
-        if active and last in ((a,b),(b,a)):
-            arrow = "➜" if last==(a,b) else "⬅"
-        return buttons(node(a),button(arrow,"links","primary" if active and last in ((a,b),(b,a)) else "default"),node(b))
-
-    def link(label, targets):
-        color = "blue" if active and current in targets else "green" if any(
-            states[k]=="done" for k in targets) else "grey"
-        return dict(tag="markdown",text_align="center",content=f"<font color='{color}'>↓  {label}</font>")
-
     title = "协作拓扑"
     if row:
-        title += f'   /   #{row["number"]}  {row["mode"]}'
-        status = "正在停止" if stopping and not row["end"] else STATES[state]
+        elapsed=row.get("elapsed",0)
+        title += f'    #{row["number"]}  ·  {row["mode"]}    {elapsed//60:02}:{elapsed%60:02}'
+        status = "正在停止" if stopping and row["end"] is None else STATES[state]
         stamp, _, note = row["events"][-1]
-        top = f"{DOT[state]}  {NODES[current][0]} · {status}     {stamp}\n{note}"
+        top = f"{NODES[current][0]} · {status}     {stamp}\n{note}"
     else:
-        top = "等待任务  ·  发 /team 加问题开始协作"
-    body = [plain(top), {"tag":"hr"}]
-    if row and row["mode"]=="审批演练":
-        body += [buttons(node("in")), link("仅演练",["gate"]), buttons(node("gate"))]
-    else:
-        body += [pair("in","server"),link("处理任务",["main","review"])]
-        if row and row["mode"]=="单会话":
-            body.append(buttons(node("main")))
-        else:
-            body.append(pair("main","review"))
-        if row and row["cards"]:
-            stamp, route, label = row["cards"][-1]
-            body.append(plain(f"{stamp}   {route}  ·  {label}"))
-        if states["gate"]!="idle":
-            body += [link("请求确认",["gate"]),buttons(node("gate"))]
-    body += [link("交付",["out"]),buttons(node("out")),{"tag":"hr"}]
+        top = "等待任务  ·  发送 /team 加问题开始协作\n本卡跟随最新任务 20 分钟"
+    body = []
+    if image_key:
+        body.append(dict(tag="img",img_key=image_key,mode="fit_horizontal",preview=True,
+                         alt=dict(tag="plain_text",content="协作拓扑 · "+top.splitlines()[0])))
+    elif error:
+        body.append(plain(error))
+    body.append(plain(top))
+    if row and row["cards"] and focus!="links":
+        stamp, route, label = row["cards"][-1]
+        body.append(plain(f"最近交接    {route}  ·  {label}"))
 
     if focus in NODES:
         lines = [NODES[focus][0]+"  ·  "+STATES[states[focus]],NODES[focus][1]]
@@ -89,17 +66,25 @@ def render(row, token, focus="", run="", pending=None, stopping=False):
         body.append(plain("\n".join(lines+events[-3:])))
     elif focus=="links":
         lines = [NODES[a][0]+" → "+NODES[b][0] for a,b in edges]
-        body.append(plain("实际经过的连线\n"+("\n".join(lines) or "暂未交接")))
-    else:
-        body.append(plain("点节点看详情，点箭头看实际连线。\n跟随最新任务 20 分钟，失效后重发 /topology。"))
+        cards = [f"{t}   {route} · {label}" for t,route,label in row["cards"]] if row else []
+        body.append(plain("实际连线\n"+("\n".join(lines) or "暂未交接")+
+                          ("\n\n交接记录\n"+"\n".join(cards) if cards else "")))
+    if focus in NODES or focus=="nodes":
+        visible = [k for k in NODES if not row or states[k]!="idle"]
+        for i in range(0,len(visible),3):
+            body.append(buttons(*(button(NODES[k][0],k,"primary" if k==focus else "default")
+                                  for k in visible[i:i+3])))
+    body.append({"tag":"hr"})
+    if pending and active:
+        body.append(buttons(button("查看审批详情","preview","primary",ticket=pending["key"])))
     controls = [button("刷新","refresh")]
     if focus:
         controls.append(button("收起","overview"))
-    if active:
-        controls.append(button("停止任务","stop","danger",ticket=run))
+    else:
+        controls.extend([button("节点详情","nodes"),button("交接记录","links")])
     body.append(buttons(*controls))
-    if pending and active:
-        body.append(buttons(button("查看审批详情","preview","primary",ticket=pending["key"])))
+    if active:
+        body.append(buttons(button("停止本次任务","stop","danger",ticket=run)))
     return dict(config=dict(wide_screen_mode=True,update_multi=True,enable_forward=False),
                 header=dict(template=THEME.get(state,"blue"),title=dict(tag="plain_text",content=title)),
                 elements=body)
@@ -112,6 +97,9 @@ class FlowCard:
         self.token = self.focus = ""
         self.until = 0
         self.last = None
+        self.images = {}
+        self.retry_at = 0
+        self.error = ""
 
     def snapshot(self):
         b = self.bridge
@@ -126,17 +114,63 @@ class FlowCard:
                 return dict(original,config=dict(original["config"],update_multi=True,enable_forward=False),
                             elements=original["elements"]+[buttons(back)])
             self.focus = ""
-        return render(b.flow.read(),self.token,self.focus,b.run_id,p,b.stopped.is_set())
+        row=b.flow.read()
+        if row and row["end"] is None:
+            row["elapsed"]=max(row.get("elapsed",0),int(monotonic()-row["start"])//15*15)
+        return render(row,self.token,self.focus,b.run_id,p,b.stopped.is_set(),
+                      self.images.get(graph_key(row)),self.error)
 
-    def open(self, mid):
-        b = self.bridge
+    def prepare(self,token):
+        """Render and upload outside both the message queue and the callback lock."""
+        b=self.bridge
         with b.lock:
+            if token!=self.token or monotonic()>=self.until:
+                return
+            key=graph_key(b.flow.read())
+            if key in self.images or monotonic()<self.retry_at or self.focus=="preview":
+                return
+        try:
+            image_key=upload(b.bot.client,key)
+        except Exception as exc:
+            denied=isinstance(exc,RuntimeError) and exc.args==(99991672,)
+            with b.lock:
+                if self.token==token:
+                    self.retry_at=monotonic()+(60 if denied else 10)
+                    self.error=("缺少图片权限，请开通 im:resource 后点刷新。" if denied else
+                                "图片暂时不可用，正在重试。")
+            return
+        with b.lock:
+            if token==self.token:
+                self.images[key]=image_key
+                if len(self.images)>48:
+                    del self.images[next(iter(self.images))]
+                self.error=""
+
+    def open(self,mid,background=False):
+        with self.bridge.lock:
             self.token = token = secrets.token_urlsafe(16)
-            self.focus = ""
+            self.focus = self.error = ""
+            self.retry_at = 0
             self.until = monotonic()+1200
-            data = self.snapshot()
-            self.last = fingerprint(data)
-        message = b.send_card(mid,data)
+        if background:
+            threading.Thread(target=self.send,args=(mid,token),daemon=True).start()
+        else:
+            self.send(mid,token)
+
+    def send(self,mid,token):
+        b=self.bridge
+        self.prepare(token)
+        with b.lock:
+            if token!=self.token:
+                return
+            data=self.snapshot()
+            self.last=fingerprint(data)
+        try:
+            message=b.send_card(mid,data)
+        except Exception:
+            b.bot.notify("reply_error")
+            b.bot.reply(mid,"拓扑卡发送失败，请用 /status 查看进度。")
+            return
         if message:
             threading.Thread(target=self.watch,args=(token,message),daemon=True).start()
 
@@ -159,9 +193,11 @@ class FlowCard:
                 b.stop()
             elif target=="overview":
                 self.focus = ""
-            elif target in NODES or target=="links":
+            elif target in NODES or target in ("links","nodes"):
                 self.focus = target if target!=self.focus else ""
-            elif target!="refresh":
+            elif target=="refresh":
+                self.retry_at=0
+            else:
                 return "无效操作"
             data = self.snapshot()
             self.last = fingerprint(data)
@@ -169,6 +205,7 @@ class FlowCard:
 
     def update(self, token, message):
         b = self.bridge
+        self.prepare(token)
         with b.lock:
             if token!=self.token or monotonic()>=self.until:
                 return False
@@ -187,11 +224,14 @@ class FlowCard:
         return True
 
     def watch(self, token, message):
+        delay=2
         while True:
-            sleep(2)
-            try:
-                if not self.update(token,message):
+            sleep(delay)
+            with self.bridge.lock:
+                if token!=self.token or monotonic()>=self.until:
                     return
+            try:
+                ok=self.update(token,message)
             except Exception:
-                # Manual refresh uses the callback directly, independently of PATCH.
-                return
+                ok=False
+            delay=2 if ok else min(30,delay*2)
