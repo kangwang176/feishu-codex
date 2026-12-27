@@ -117,7 +117,7 @@ def worker(owner=None, bind=None):
                 owner = uid
                 bridge = Bridge(sys.modules[__name__],uid)
                 notify("paired")
-                reply(mid, "配对成功，可以开始对话。")
+                reply(mid, "配对成功。直接发问题即可，发「帮助」看示例，发「置顶说明」把指南存到 Pin 列表。")
             elif owner == uid and text and text != pin:
                 bridge.submit(mid,text)
         except ObtainAccessTokenException as err:

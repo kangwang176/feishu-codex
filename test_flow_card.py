@@ -155,3 +155,42 @@ class DashboardTest(TestCase):
             self.b.submit("m","/topology")
             launch.assert_called_once_with("m",background=True)
         self.assertIsNone(self.b.flow.read())
+
+    def test_mobile_overview(self):
+        from io import BytesIO
+        from PIL import Image
+        from flow_card import render
+        for members in ([],["研究员","风控员"],["甲","乙","丙","八个汉字测试名称"]):
+            self.b.flow.begin("/team demo",members)
+            self.b.flow.step("main","主会话工作")
+            row=self.b.flow.read()
+            row["cards"]=[("10:00","主会话 → 研究员","测试交接")]
+            with Image.open(BytesIO(render_png(graph_key(row)))) as img:
+                self.assertGreater(img.width/img.height,4)
+            data=render(row,"token",image_key="image")
+            self.assertEqual(len(data["elements"]),3)
+            self.assertEqual(data["elements"][-1]["layout"],"trisection")
+            self.assertNotIn("测试交接",str(data))
+            self.assertIn("测试交接",str(render(row,"token","links")))
+            self.b.flow.finish("fail","保留错误提示")
+            self.assertIn("保留错误提示",str(self.panel.snapshot()))
+
+    def test_guide_and_pin(self):
+        self.b.bot.reply=Mock()
+        self.b.run_id="busy"
+        for command in ("帮助","使用说明","/help"):
+            self.b.submit("mid",command)
+            self.assertIn("/team ",self.b.bot.reply.call_args.args[1])
+        im=self.b.bot.client.im.v1
+        im.pin.create.assert_not_called()
+        im.message.reply.return_value.data.message_id="guide"
+        im.pin.create.return_value.success.return_value=True
+        for _ in range(2):
+            self.b.submit("mid","置顶说明")
+            self.assertEqual(im.pin.create.call_args.args[0].request_body.message_id,"guide")
+        im.message.reply.assert_called_once()
+        self.assertEqual(im.message.reply.call_args.args[0].request_body.msg_type,"text")
+        im.pin.create.side_effect=TimeoutError()
+        self.b.submit("mid","置顶说明")
+        self.assertIn("手动",self.b.bot.reply.call_args.args[1])
+        self.assertEqual(self.b.run_id,"busy")

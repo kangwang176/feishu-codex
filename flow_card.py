@@ -17,7 +17,10 @@ def plain(text):
 
 
 def buttons(*items):
-    return {"tag":"action", "actions":list(items)}
+    row = {"tag":"action", "actions":list(items)}
+    if len(items) in (2,3):
+        row["layout"] = "trisection" if len(items)==3 else "bisected"
+    return row
 
 
 def fingerprint(data):
@@ -39,12 +42,14 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
     title = "协作拓扑"
     if row:
         elapsed=row.get("elapsed",0)
-        title += f'    #{row["number"]}  ·  {row["mode"]}    {elapsed//60:02}:{elapsed%60:02}'
+        title = f'{row["mode"]} #{row["number"]} · {elapsed//60:02}:{elapsed%60:02}'
         status = "正在停止" if stopping and row["end"] is None else STATES[state]
-        stamp, _, note = row["events"][-1]
-        top = f"{node_info(current)[0]} · {status}     {stamp}\n{note}"
+        _, _, note = row["events"][-1]
+        top = f"{node_info(current)[0]} · {status}"
+        if state in ("fail","stop","wait"):
+            top += "\n"+note
     else:
-        top = "等待任务  ·  发送 /team 加问题开始协作\n本卡跟随最新任务 20 分钟"
+        top = "等待任务 · 自动更新 20 分钟"
     body = []
     if image_key:
         body.append(dict(tag="img",img_key=image_key,mode="fit_horizontal",preview=True,
@@ -52,10 +57,6 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
     elif error:
         body.append(plain(error))
     body.append(plain(top))
-    if row and row["cards"] and focus!="links":
-        stamp, route, label = row["cards"][-1]
-        body.append(plain(f"最近交接    {route}  ·  {label}"))
-
     if focus in states:
         lines = [node_info(focus)[0]+"  ·  "+STATES[states[focus]],node_info(focus)[1]]
         for name, keys in (("接收自",[a for a,b in edges if b==focus]),
@@ -69,19 +70,18 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
         cards = [f"{t}   {route} · {label}" for t,route,label in row["cards"]] if row else []
         body.append(plain("实际连线\n"+("\n".join(lines) or "暂未交接")+
                           ("\n\n交接记录\n"+"\n".join(cards) if cards else "")))
-    if focus in NODES or focus=="nodes":
+    if focus in states or focus=="nodes":
         visible = [k for k in states if not row or states[k]!="idle"]
         for i in range(0,len(visible),3):
             body.append(buttons(*(button(node_info(k)[0],k,"primary" if k==focus else "default")
                                   for k in visible[i:i+3])))
-    body.append({"tag":"hr"})
     if pending and active:
         body.append(buttons(button("查看审批详情","preview","primary",ticket=pending["key"])))
     controls = [button("刷新","refresh")]
     if focus:
         controls.append(button("收起","overview"))
     else:
-        controls.extend([button("节点详情","nodes"),button("交接记录","links")])
+        controls.extend([button("节点","nodes"),button("交接","links")])
     body.append(buttons(*controls))
     if active:
         body.append(buttons(button("停止本次任务","stop","danger",ticket=run)))

@@ -2,7 +2,8 @@
 from pathlib import Path
 import json, threading, secrets, uuid, time
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
-from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
+from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
+                               CreatePinRequest, CreatePinRequestBody)
 from server import Server, WriterBusy, WrongProject, MissingRecord
 from project import ensure_project
 from pipeline import Pipeline, node_info
@@ -11,7 +12,30 @@ from exchange import collaborate, InvalidCard
 from model_menu import ModelMenu
 from flow_card import FlowCard
 
-HELP = "/new 名称 可选职责  创建并切换\n/agents 查看成员\n/switch 名称 切换私聊\n/archive 名称 归档自建角色\n/topology 查看协作拓扑\n/model 设置各角色模型、推理强度\n/team 问题 全员协作\n/team! 问题 交付前确认\n/cards 交接记录\n/status 查看进度\n/stop 停止任务\n/card 审批演练\n/help 帮助"
+HELP = """Feishu Codex · 使用说明
+直接发问题，当前角色就会回答。每次发一条，忙时新问题不会排队。
+
+试试团队协作（复制一行发送）
+/team 帮我设计一场 15 分钟的周会
+/team! 检查方案风险，给出修改建议
+加 ! 会在交付前请你确认方案，不会授权执行命令。
+
+看进度
+/topology  横向协作图
+/status  当前任务和模型
+/cards  查看交接记录
+/stop  停止当前任务，已完成的操作不会撤销
+
+管理角色（以下名称可替换）
+/agents  先查已有成员
+/new 研究员 负责提出方案
+/switch 研究员
+/switch 主会话
+/model  选择角色和模型
+/archive 研究员  归档该自建角色，谨慎使用
+
+/card  演练审批，不执行命令
+发「帮助」或 /help 重看，发「置顶说明」存到会话 Pin 列表。"""
 
 
 def card(title, text, token="", actions=()):
@@ -50,6 +74,7 @@ class Bridge:
         self.stopped=threading.Event()
         self.flow=Pipeline()
         self.topology=FlowCard(self)
+        self.guide_id=None
 
     def state(self,role="main"):
         if role not in FIXED:
@@ -71,13 +96,32 @@ class Bridge:
             return self.server
 
     def send_card(self,mid,data):
-        body=ReplyMessageRequestBody.builder().msg_type("interactive").content(
+        return self.send_message(mid,"interactive",data)
+
+    def send_message(self,mid,kind,data):
+        body=ReplyMessageRequestBody.builder().msg_type(kind).content(
             json.dumps(data,ensure_ascii=False)).build()
         req=ReplyMessageRequest.builder().message_id(mid).request_body(body).build()
         res=self.bot.client.im.v1.message.reply(req)
         if not res.success():
-            raise RuntimeError("Card rejected",res.code)
+            raise RuntimeError("Message rejected",res.code)
         return getattr(getattr(res,"data",None),"message_id",None)
+
+    def pin_guide(self,mid):
+        # Only pin our own guide, never the user's incoming message.
+        if not self.guide_id:
+            self.guide_id=self.send_message(mid,"text",{"text":HELP})
+        if self.guide_id:
+            body=CreatePinRequestBody.builder().message_id(self.guide_id).build()
+            req=CreatePinRequest.builder().request_body(body).build()
+            try:
+                ok=self.bot.client.im.v1.pin.create(req).success()
+            except Exception:
+                ok=False
+            if ok:
+                return self.bot.reply(mid,"使用说明已加入本会话的 Pin 列表。")
+        self.guide_id=None
+        return self.bot.reply(mid,"未能确认 Pin。可长按说明消息手动 Pin，或随时发送「帮助」。")
 
     def control(self,mid):
         with self.lock:
@@ -246,7 +290,9 @@ class Bridge:
         if text and text.split(maxsplit=1)[0] in ("/model","/models","/effort"):
             threading.Thread(target=self.configure_models,args=(mid,text),daemon=True).start()
             return
-        if text=="/help":
+        if text=="置顶说明":
+            return self.pin_guide(mid)
+        if text in ("/help","帮助","使用说明"):
             return self.bot.reply(mid,HELP)
         if text=="/status":
             return self.control(mid)
@@ -261,7 +307,7 @@ class Bridge:
         elif cmd in ("/team","/team!"):
             return self.bot.reply(mid,"请在 /team 后面加空格和问题。")
         elif cmd.startswith("/"):
-            return self.bot.reply(mid,"指令未识别，请检查空格或发送 /help。未执行任务。")
+            return self.bot.reply(mid,"指令未识别，请检查空格或发送「帮助」。未执行任务。")
         with self.lock:
             busy=self.managing or bool(self.run_id)
             if not busy:
