@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feishu Codex · 本机控制台</title>
+<link rel="icon" href="/logo.png"><link rel="stylesheet" href="/ui.css"><script src="/ui.js" defer></script>
+</head>
+<body>
+<aside>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.0 α</small></div></div>
+<nav>
+<button data-page="home"><i data-icon="home"></i>工作台</button>
+<button data-page="agents"><i data-icon="users"></i>智能体</button>
+<button data-page="history"><i data-icon="time"></i>聊天记录</button>
+<button data-page="trace"><i data-icon="flow"></i>任务拓扑</button>
+<button data-page="settings"><i data-icon="gear"></i>连接与设置</button>
+</nav>
+<div class="foot"><span id="dot"></span><b id="connection">正在连接</b><small>仅本机访问 · 127.0.0.1</small></div>
+</aside>
+<main>
+<header><span class="project"><i data-icon="folder"></i>feishu-codex</span><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
+<div id="alert" hidden role="alert"></div>
+<section id="home">
+<h1>工作台</h1>
+<div class="metrics">
+<article><span>任务状态</span><strong id="phase">—</strong></article>
+<article><span>已绑定智能体</span><strong id="count">—</strong></article>
+<article><span>其他进程占用</span><strong id="locked">—</strong></article>
+</div>
+<article class="compose">
+<h2>发起任务</h2>
+<div id="modes"><button data-mode="single">单人对话</button><button data-mode="pair">指定复核</button><button data-mode="team">全员协作</button></div>
+<div class="line"><select id="role" aria-label="起草角色"></select><span id="participants"></span></div>
+<textarea id="prompt" maxlength="6000" placeholder="输入问题或需要复核的方案…" aria-label="任务内容"></textarea>
+<div class="line"><small>仅文字问答 · 使用 Codex 额度 · 结果只回到本机网页</small><button class="primary" id="send">发送任务 <i data-icon="send"></i></button></div>
+<p id="hint"></p>
+</article>
+<article id="answer" hidden><h2 id="answerTitle"></h2><pre id="answerBody"></pre></article>
+<article><div class="line"><h2>最近任务</h2><button id="details">查看拓扑 →</button></div><div id="recent"></div></article>
+</section>
+<section id="agents" hidden><h1>智能体</h1><p>选择角色查看记录或在网页发起对话。飞书当前的私聊对象保持不变。</p><div id="roster"></div>
+<article><h2>成员管理</h2><p>在已绑定的飞书私聊中发送指令。只有本人能创建或归档成员。</p>
+<pre>/agents
+/new 名称 职责
+/switch 名称
+/model</pre></article></section>
+<section id="history" hidden><h1>聊天记录</h1><article>
+<div class="line"><select id="reader" aria-label="历史角色"></select><button id="read">刷新记录</button></div>
+<p>只读查询最近 40 条消息，不恢复会话，不取得写锁。</p><div id="messages"></div></article></section>
+<section id="trace" hidden><h1>任务拓扑</h1>
+<article><div class="line"><h2 id="taskTitle">当前任务</h2><button id="stop" hidden>停止本次任务</button></div><div id="nodes"></div><p id="approval"></p></article>
+<article><h2>协作交接</h2><div id="cards"></div></article>
+<article><h2>执行记录</h2><div id="events"></div></article></section>
+<section id="settings" hidden><h1>连接与设置</h1>
+<article><div class="line"><h2>飞书机器人</h2><button id="native">打开助手窗口</button></div>
+<p id="bind"></p><p>配对与凭据由 Windows 助手管理。审批仅限已绑定的飞书私聊。</p>
+<div class="line"><label for="boot">登录 Windows 后自动在后台运行</label><input type="checkbox" id="boot"></div>
+<p>关闭网页不会停止助手。需要退出时请右键点击系统托盘图标。</p></article>
+<article><h2>固定项目</h2><pre id="folder"></pre><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
+<p>只检查本机控制接口与已加载角色，不会启动共享服务或改变会话。</p><pre id="diagnosis" hidden></pre></article>
+</section>
+</main>
+</body></html>

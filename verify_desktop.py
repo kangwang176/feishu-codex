@@ -7,6 +7,8 @@ import vault
 
 
 def verify():
+    from console_web import ROOT,FILES
+    assert all((ROOT/path).is_file() for path,_ in FILES.values()), "Missing console assets"
     app, secret, uid = "cli_test", secrets.token_hex(20), "first"
     assert bot.auth_status(bot.ObtainAccessTokenException("",21001,"")) == "policy"
     with tempfile.TemporaryDirectory() as folder:

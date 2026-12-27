@@ -27,7 +27,7 @@ class Pipeline:
         self.runs = deque(maxlen=20)
         self.seq = 0
 
-    def begin(self, text, members=(), current="main"):
+    def begin(self, text, members=(), current="main", *, web=False):
         with self.lock:
             self.seq += 1
             route = ["in"]
@@ -47,10 +47,10 @@ class Pipeline:
                 else:
                     route.append(current)
             route += ["out"]
-            self.runs.appendleft(dict(number=self.seq, mode=mode, clock=strftime("%H:%M:%S"),
+            self.runs.appendleft(dict(number=self.seq, mode=mode, source="网页" if web else "飞书", clock=strftime("%H:%M:%S"),
                 start=monotonic(), end=None, current=None, route=route, events=[], edges=[],cards=[],
                 states={k: "next" if k in route else "idle" for k in dict.fromkeys([*NODES,*route])}))
-            self.step("in", "已接收绑定用户的消息")
+            self.step("in", "已接收本机网页任务" if web else "已接收绑定用户的消息")
 
     def handoff(self,packet):
         with self.lock:

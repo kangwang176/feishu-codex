@@ -22,6 +22,7 @@ HELP = """Feishu Codex · 使用说明
 
 试试团队协作（复制一行发送）
 /pair 角色名 问题（指定一位自建成员起草，独立复核）
+/live team 问题（仅当 /live 显示全员已加载时使用）
 /team 帮我设计一场 15 分钟的周会
 /team! 检查方案风险，给出修改建议
 加 ! 会在交付前请你确认方案，不会授权执行命令。
@@ -94,6 +95,7 @@ class Bridge:
         self.flow=Pipeline()
         self.topology=FlowCard(self)
         self.guide_id=None
+        self.web_answer=None
 
     def state(self,role="main"):
         if role not in FIXED:
@@ -505,9 +507,14 @@ class Bridge:
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
         if cmd=="/live":
             parts=text.split(maxsplit=2)
-            if len(parts)!=3 or parts[1]!="ask":
-                return self.bot.reply(mid,"查看共享状态发 /live，单次接续发 /live ask 问题。")
-            text="/live ask "+parts[2]
+            if len(parts)!=3 or parts[1] not in ("ask","team","pair"):
+                return self.bot.reply(mid,"查看共享状态发 /live，单次接续发 /live ask 问题，协作发 /live team 问题 或 /live pair 角色名 问题。")
+            if parts[1]=="pair":
+                args=parts[2].split(maxsplit=1)
+                if len(args)!=2 or args[0] not in self.agents.members:
+                    return self.bot.reply(mid,"用法 /live pair 自建角色名 问题。")
+                parts[2]=" ".join(args)
+            text=" ".join(parts)
         elif cmd=="/pair":
             parts=text.split(maxsplit=2)
             if len(parts)!=3 or parts[1] not in self.agents.members:
@@ -525,7 +532,8 @@ class Bridge:
                 self.run_id=secrets.token_urlsafe(20)
                 self.stopped.clear()
                 self.phase="准备中"
-                self.flow.begin(text,self.agents.members,self.agents.current)
+                route=text.removeprefix("/live ") if text.startswith(("/live team ","/live pair ")) else None
+                self.flow.begin("/"+route if route else text,self.agents.members,self.agents.current)
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
@@ -553,10 +561,57 @@ class Bridge:
         return self.server.handoff(sid,state,"仅做文字问答，不调用工具，不读取文件。\n"+prompt,
                                    self.stopped,progress)
 
-    def run_model(self,mid,text,settings):
+    def submit_web(self,mode,role,question):
+        """Share the Feishu scheduler, never its credentials or approval callbacks."""
+        if not isinstance(question,str) or not 0<len(question.strip())<=6000:
+            raise ValueError("请输入 1 到 6000 字。")
+        question=question.strip()
+        with self.lock:
+            if self.managing or self.run_id:
+                raise ValueError("当前任务尚未结束，未排队。")
+            if mode=="single" and role in self.agents.roles:
+                text="仅做文字问答，不调用工具或读取文件。\n"+question
+                roles=[role]
+            elif mode=="pair" and role in self.agents.members:
+                text="/pair "+role+" "+question
+                roles=[role,"review"]
+            elif mode=="team":
+                text="/team "+question
+                roles=["main",*self.agents.members,"review"]
+            else:
+                raise ValueError("请重新选择已绑定角色。")
+            if not all(self.sid(k) for k in roles):
+                raise ValueError("有角色尚未绑定，请先在飞书初始化。")
+            self.run_id=secrets.token_urlsafe(20)
+            self.stopped.clear()
+            self.phase="准备中"
+            self.flow.begin(text,self.agents.members,roles[0],web=True)
+            self.web_answer=None
+            number=self.flow.seq
+            try:
+                threading.Thread(target=self.execute,args=(None,text,self.models.snapshot(),roles[0]),
+                                 daemon=True).start()
+            except Exception:
+                self.run_id=""
+                self.phase="空闲"
+                self.flow.finish("fail","无法启动任务")
+                raise
+            return number
+
+    def run_model(self,mid,text,settings,web_role=None):
         if text.startswith("/live ask "):
             return self.run_live(text.removeprefix("/live ask "))
-        engine=self.engine()
+        shared=text.startswith(("/live team ","/live pair "))
+        if shared:
+            text="/"+text.removeprefix("/live ")
+            if ensure_project()!=self.folder:
+                raise WrongProject()
+            with self.start_lock:
+                if self.server:
+                    raise live.HandoffError("本机服务仍在使用中，未接续。")
+                self.server=engine=live.LiveServer(self.bot.codex_path(),self.folder)
+        else:
+            engine=self.engine()
         team=text.startswith(("/team ","/team! "))
         pair=text.startswith("/pair ")
         if pair:
@@ -565,19 +620,22 @@ class Bridge:
                 raise MissingRecord()
             roles=[author,"review"]
         else:
-            roles=["main",*self.agents.members,"review"] if team else [self.agents.current]
+            roles=["main",*self.agents.members,"review"] if team else [web_role or self.agents.current]
         participants=[(self.agents.roles[k],self.state(k)) for k in roles]
         notified=set()
 
         def waiting(label,message):
             self.phase=label+" · "+message
             self.flow.step("server",self.phase,"busy")
-            if label not in notified:
+            if web_role is None and label not in notified:
                 notified.add(label)
                 self.offer_switch(mid,label,message,team or pair,engine.reserve_deadline)
 
         try:
-            engine.reserve(participants,waiting,self.stopped)
+            if shared:
+                engine.reserve_loaded([(self.state(k),self.sid(k)) for k in roles],self.stopped)
+            else:
+                engine.reserve(participants,waiting,self.stopped)
         finally:
             with self.lock:
                 self.wait_choice=None
@@ -595,18 +653,23 @@ class Bridge:
                 self.phase=label+" · "+stage
                 self.flow.step(role,stage)
             progress("正在处理" if self.state(role).exists() else "正在创建会话")
-            authorize=(lambda p:False) if schema or pair else (lambda p:self.approval(mid,p))
+            if shared:
+                state=self.state(role)
+                return engine.handoff(engine.reserved[state],state,"仅做文字协作，不调用工具或读取文件。\n"+msg,
+                                      self.stopped,progress,schema)
+            authorize=(lambda p:False) if schema or pair or web_role else (lambda p:self.approval(mid,p))
             return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
+        def decide(proposal):
+            return False if web_role else self.approval(mid,proposal=proposal)
         if pair:
-            return collaborate(question,ask,self.flow,self.stopped,
-                lambda proposal:self.approval(mid,proposal=proposal),author=author)
+            return collaborate(question,ask,self.flow,self.stopped,decide,author=author)
         if team:
             return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
-                lambda proposal:self.approval(mid,proposal=proposal),text.startswith("/team! "),self.agents.members)
+                decide,text.startswith("/team! "),self.agents.members)
         else:
-            return ask(self.agents.current,text)
+            return ask(roles[0],text)
 
-    def execute(self,mid,text,settings=None):
+    def execute(self,mid,text,settings=None,web_role=None):
         if settings is None:
             settings=self.models.snapshot()
         try:
@@ -614,14 +677,21 @@ class Bridge:
             if text=="/card":
                 out="演练通过：允许一次。" if self.approval(mid) else "演练结束：拒绝、超时或取消。"
             else:
-                self.flow.step("server","检查飞书回复权限和本机服务")
-                self.bot.check_reply_auth(self.bot.client)
+                self.flow.step("server","检查本机服务" if web_role else "检查飞书回复权限和本机服务")
+                if not web_role:
+                    self.bot.check_reply_auth(self.bot.client)
                 try:
-                    out=self.run_model(mid,text,settings)
+                    out=self.run_model(mid,text,settings,web_role) if web_role else self.run_model(mid,text,settings)
                 finally:
                     self.release_engine()
             if self.stopped.is_set():
                 raise InterruptedError()
+            if web_role:
+                with self.lock:
+                    self.web_answer=dict(number=self.flow.seq,text=out)
+                    self.flow.step("out","正在回传网页")
+                    self.flow.finish("done","已返回本机控制台")
+                return
             self.flow.step("out","正在发送飞书回复")
             if self.bot.reply(mid,out) is False:
                 raise RuntimeError("send")
@@ -631,6 +701,8 @@ class Bridge:
             key=row["current"] if row else "server"
             if self.stopped.is_set() and key!="out":
                 self.flow.finish("stop","任务已停止")
+                if web_role:
+                    return
                 self.bot.reply(mid,("已切到"+self.switched_to+"，请重新发送问题。") if self.switched_to else "已停止")
                 return
             if isinstance(err,InvalidCard):
@@ -648,7 +720,7 @@ class Bridge:
                 reason=str(err)
             elif isinstance(err,live.DifferentHome):
                 reason="共享服务数据目录不符或无法核实，未发起任务。"
-            elif text.startswith("/live ask "):
+            elif text.startswith("/live "):
                 reason="共享接续未完成，未自动重发。请发 /live 检查，并在电脑端核对会话记录。"
             elif isinstance(err,FileNotFoundError):
                 reason="找不到 Codex 或工作目录，请检查项目路径。"
@@ -661,6 +733,8 @@ class Bridge:
                 reason="本阶段未完成，请在助手中查看流水线拓扑。"
             self.flow.finish("fail",reason)
             self.bot.notify("failed")
+            if web_role:
+                return
             try:
                 if key!="out":
                     self.bot.reply(mid,node_info(key)[0]+"失败。"+reason)

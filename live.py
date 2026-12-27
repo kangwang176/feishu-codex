@@ -187,10 +187,28 @@ class LiveServer(Server):
             raise HandoffError("该会话未使用只读沙箱、关闭网络和本人按需审批。未改动桌面设置，已取消接续。")
         self.project_id = project
 
-    def handoff(self, sid, state, prompt, stopped, progress):
+    def reserve_loaded(self, participants, stopped):
+        """Only join idle, previously loaded, bound threads in one project."""
+        for state,sid in participants:
+            if stopped.is_set():
+                raise InterruptedError()
+            if not sid or sid in self.reserved.values() or state.read_text().strip()!=sid:
+                raise MissingRecord()
+            project=self.project_id
+            self.attach(sid)
+            if project and self.project_id!=project:
+                raise WrongProject()
+            self.reserved[state]=sid
+
+    def handoff(self, sid, state, prompt, stopped, progress, schema=None):
         if stopped.is_set():
             raise InterruptedError()
+        prior=getattr(self,"project_id",None)
+        if getattr(self,"reserved",{}) and self.reserved.get(state)!=sid:
+            raise MissingRecord()
         self.attach(sid)
+        if prior and self.project_id!=prior:
+            raise WrongProject()
         info = self.rpc("thread/read", threadId=sid, includeTurns=False)["thread"]
         if self.check_thread(info, sid) != self.project_id:
             raise WrongProject()
@@ -203,7 +221,8 @@ class LiveServer(Server):
         result = self.rpc("turn/start", threadId=sid, clientUserMessageId=client_id,
                           input=[{"type": "text", "text": prompt}],
                           sandboxPolicy={"type": "readOnly", "networkAccess": False},
-                          approvalPolicy="on-request", approvalsReviewer="user")
+                          approvalPolicy="on-request", approvalsReviewer="user",
+                          **({"outputSchema":schema} if schema else {}))
         tid = result["turn"]["id"]
         try:
             return self.collect(sid, tid, client_id, stopped, progress)

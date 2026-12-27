@@ -145,19 +145,22 @@ class Server:
             sid,tid = self.active
             self.rpc("turn/interrupt",threadId=sid,turnId=tid)
 
-    def history(self,sid):
+    def history(self,sid,limit=None):
         cursor = None
         rows = []
         while True:
-            page = self.rpc("thread/turns/list",threadId=sid,limit=30,
-                            sortDirection="asc",itemsView="full",cursor=cursor)
-            for turn in page["data"]:
+            page = self.rpc("thread/turns/list",threadId=sid,limit=limit or 30,
+                            sortDirection="desc" if limit else "asc",itemsView="full",cursor=cursor)
+            turns=page["data"]
+            for turn in reversed(turns) if limit else turns:
                 for item in turn["items"]:
                     if item["type"]=="userMessage":
                         content = "\n".join(x.get("text","") for x in item["content"] if x["type"]=="text")
                         rows.append(("你",content.removeprefix("仅做文字问答，不调用工具，不读取文件。\n")))
                     elif item["type"]=="agentMessage":
                         rows.append(("Codex",item["text"]))
+            if limit:
+                return rows[-limit:]
             cursor=page.get("nextCursor")
             if not cursor:
                 return rows

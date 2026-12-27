@@ -155,6 +155,35 @@ class LiveTests(TestCase):
                 self.assertTrue(all(c.args[0] in ("thread/read", "project/list", "thread/resume")
                                     for c in server.rpc.call_args_list))
 
+    def test_shared_team_preflights_every_thread_and_never_replays(self):
+        self.b.state("review").write_text(str(uuid.uuid4()))
+        self.b.engine=Mock()
+        with patch("live.LiveServer") as factory:
+            server=factory.return_value
+            server.reserve_loaded.side_effect=live.HandoffError("未加载")
+            self.submit("/live team example")
+            self.assertEqual(len(server.reserve_loaded.call_args.args[0]),2)
+            server.handoff.assert_not_called()
+            server.close.assert_called_once()
+            self.assertIn("未加载",self.b.bot.reply.call_args.args[1])
+            self.b.engine.assert_not_called()
+
+    def test_shared_pair_uses_original_author_and_schema(self):
+        b=self.b
+        b.state("review").write_text(str(uuid.uuid4()))
+        sid=str(uuid.uuid4())
+        b.agents.members["风控员"]=dict(file=str(uuid.uuid4()),id=sid,duty="核验")
+        Path(str(b.prefix)+"-agent-"+b.agents.members["风控员"]["file"]).write_text(sid)
+        with patch("live.LiveServer") as factory:
+            s=factory.return_value
+            s.reserved={b.state("风控员"):sid,b.state("review"):b.sid("review")}
+            s.handoff.side_effect=["899",'{"kind":"pass","text":"正确"}','{"kind":"ack","text":"收到"}']
+            self.submit("/live pair 风控员 验算")
+            self.assertEqual([c.args[0] for c in s.handoff.call_args_list],[sid,b.sid("review"),sid])
+            self.assertIsNotNone(s.handoff.call_args_list[1].args[-1])
+            self.assertIn("风控员 · 复核通过",b.bot.reply.call_args.args[1])
+            self.assertEqual(b.flow.read()["route"],["in","server","风控员","review","out"])
+
     def test_shared_ignores_external_approvals_and_answers(self):
         server = live.LiveServer.__new__(live.LiveServer)
         server.active = None

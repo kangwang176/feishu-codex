@@ -90,6 +90,7 @@ def tray_icon():
 class Tray:
     def __init__(self, restore, quit_app, name=CLASS):
         self.restore, self.quit_app = restore, quit_app
+        self.open_web = None
         self.pending = deque()
         self.visible = False
         self.name = name
@@ -134,6 +135,8 @@ class Tray:
             self.restore()
             return
         try:
+            if self.open_web:
+                append(menu, 0, 3, "打开网页控制台")
             append(menu, 0, 1, "打开飞书助手")
             append(menu, 0, 2, "退出助手")
             point = w.POINT()
@@ -147,6 +150,8 @@ class Tray:
             self.restore()
         elif choice == 2:
             self.quit_app()
+        elif choice == 3 and self.open_web:
+            self.open_web()
 
     def dispatch(self):
         # Tcl is already dispatching native messages inside the ctypes callback.
@@ -156,10 +161,10 @@ class Tray:
 
     def _window_proc(self, hwnd, msg, wp, lp):
         if msg == RESTORE:
-            self.pending.append(self.restore)
+            self.pending.append(self.open_web or self.restore)
         elif msg == TRAY and wp == 1:
             if lp in (WM_LBUTTONUP, 0x400, 0x401):
-                self.pending.append(self.restore)
+                self.pending.append(self.open_web or self.restore)
             elif lp in (WM_RBUTTONUP, WM_CONTEXTMENU):
                 self.pending.append(self._menu)
         elif msg == self.recreated and msg and self.visible:

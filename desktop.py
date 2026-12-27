@@ -13,12 +13,14 @@ import webbrowser, time, asyncio
 import bot
 import vault
 import tray
+from console_web import WebServer, Console
 from pathlib import Path
 from topology import Topology
 
 profile = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex" / "binding.dpapi"
 lock = threading.Lock()
 closing = False
+web = None
 
 events = queue.Queue()
 bot.notify = events.put
@@ -72,7 +74,7 @@ win = tk.Tk()
 win.withdraw()
 win.iconbitmap(default=str(tray.ICON))
 window_icons = tray.window_icons(win)
-win.title("飞书助手 · Feishu Codex 3.1 RC6")
+win.title("飞书助手 · Feishu Codex 4.0 Alpha 1")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
 def px(n):
@@ -161,6 +163,16 @@ def to_tray():
             child.withdraw()
     win.withdraw()
 
+def open_console():
+    if web:
+        try:
+            web.open()
+            return
+        except OSError:
+            pass
+    restore_window()
+    status.configure(text="网页控制台不可用，已打开本机窗口。",fg=muted)
+
 def install_tray():
     global notification
     try:
@@ -185,6 +197,8 @@ def close():
         closing = True
     if notification:
         notification.close()
+    if web:
+        web.close()
     clear_pin()
     if bot.bridge:
         bot.bridge.stop()
@@ -224,7 +238,7 @@ with Image.open(tray.ICON.with_suffix(".png")) as artwork:
     logo_image=ImageTk.PhotoImage(artwork.resize((px(38),px(38)),Image.Resampling.LANCZOS))
 logo = tk.Label(header,image=logo_image,bd=0,highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
-text(header,"Feishu Codex  3.1 RC6",14,white,True).pack(side="left")
+text(header,"Feishu Codex  4.0 Alpha 1",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
 strip = box(dashboard,paper,22,14)
@@ -472,7 +486,7 @@ def return_home(event=None):
     win.resizable(False,False)
     win.geometry(home_geometry)
     win.geometry("")
-    win.title("飞书助手 · Feishu Codex 3.1 RC6")
+    win.title("飞书助手 · Feishu Codex 4.0 Alpha 1")
     win.focus_set()
 
 def show_flow():
@@ -503,7 +517,7 @@ def show_flow():
     else:
         position=""
     dashboard.pack_forget()
-    win.title("流水线拓扑 · Feishu Codex 3.1 RC6")
+    win.title("流水线拓扑 · Feishu Codex 4.0 Alpha 1")
     win.resizable(True,True)
     win.minsize(u(940),u(580))
     win.geometry(f"{width}x{height}"+position)
@@ -521,12 +535,13 @@ handoff_button.pack(side="left",expand=True)
 link(controls,"打开 Codex 项目",open_project).pack(side="left",expand=True)
 link(controls,"停止任务",lambda:bot.bridge and bot.bridge.stop()).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
-line(home,"点 × 隐藏到系统托盘，机器人继续运行。点右下角的纸飞机图标恢复窗口。",9,muted,gap=12)
+line(home,"点 × 隐藏到系统托盘，机器人继续运行。点托盘图标打开网页，右键可恢复窗口。",9,muted,gap=12)
 status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
 bottom=box(dashboard,paper,20,8)
 bottom.pack(fill="x")
 link(bottom,"使用帮助",help_user).pack(side="left")
+link(bottom,"网页控制台",open_console).pack(side="left",padx=px(8))
 exit_button=link(bottom,"退出助手",exit_app)
 exit_button.pack(side="right")
 unbind=link(bottom,"清除凭据并解除绑定",reset)
@@ -600,7 +615,11 @@ def poll():
         if closing:
             return
     while not events.empty():
-        update(events.get_nowait())
+        event=events.get_nowait()
+        if event=="native":
+            restore_window()
+        else:
+            update(event)
     if bot.bridge:
         project_label.configure(text=bot.bridge.folder.name+"  ·  "+bot.bridge.phase)
     win.after(400,poll)
@@ -760,6 +779,15 @@ else:
                 del saved
         else:
             ident.focus_set()
-        win.deiconify()
+        try:
+            web=WebServer(Console(bot,lambda: online,lambda: events.put("native")))
+        except OSError:
+            web=None
+        if web and notification:
+            notification.open_web=open_console
+        if not (paired and web and notification and notification.visible):
+            win.deiconify()
+        elif "--background" not in sys.argv:
+            open_console()
         poll()
         win.mainloop()
