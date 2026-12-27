@@ -8,6 +8,6 @@ uv pip install --python .venv\Scripts\python.exe lark-oapi==1.10.0 websockets==1
 .venv\Scripts\python.exe -X utf8 -m unittest discover || exit /b 1
 .venv\Scripts\python.exe -X utf8 desktop.py --self-test || exit /b 1
 if not defined FEISHU_DIST set "FEISHU_DIST=dist\v3.1-rc4"
-.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --noupx --name FeishuCodex --distpath "%FEISHU_DIST%" --hidden-import websockets.asyncio.client --hidden-import websockets.legacy.client --log-level WARN desktop.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --noupx --name FeishuCodex --distpath "%FEISHU_DIST%" --icon "assets\feishu-codex.ico" --add-data "assets\feishu-codex.ico:assets" --add-data "assets\feishu-codex.png:assets" --hidden-import websockets.asyncio.client --hidden-import websockets.legacy.client --log-level WARN desktop.py
 if errorlevel 1 exit /b 1
 echo Built %FEISHU_DIST%\FeishuCodex.exe

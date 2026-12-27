@@ -2,6 +2,7 @@
 import sys, os, threading, queue, secrets, subprocess, ctypes
 import tkinter as tk
 from tkinter import messagebox
+from PIL import Image, ImageTk
 
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -69,6 +70,7 @@ def run(app, secret, owner):
 ctypes.windll.user32.SetProcessDPIAware()
 win = tk.Tk()
 win.withdraw()
+win.iconbitmap(default=str(tray.ICON))
 win.title("飞书助手 · Feishu Codex 3.1 RC4")
 win.resizable(False, False)
 scale = win.winfo_fpixels("1i") / 96
@@ -207,10 +209,10 @@ dashboard=box(win,paper)
 dashboard.pack(fill="both",expand=True)
 header = box(dashboard,navy,22,15)
 header.pack(fill="x")
-logo = tk.Canvas(header,width=px(38),height=px(38),highlightthickness=0,bg=navy)
+with Image.open(tray.ICON.with_suffix(".png")) as artwork:
+    logo_image=ImageTk.PhotoImage(artwork.resize((px(38),px(38)),Image.Resampling.LANCZOS))
+logo = tk.Label(header,image=logo_image,bd=0,highlightthickness=0,bg=navy)
 logo.pack(side="left",padx=(0,px(10)))
-logo.create_oval(px(1),px(1),px(37),px(37),fill="#356BF4",outline="")
-logo.create_polygon(*[px(v) for v in (8,17,30,9,22,30,18,21,26,13,15,19)],fill=white)
 text(header,"Feishu Codex  3.1 RC4",14,white,True).pack(side="left")
 badge = text(header,"●  未连接",10,"#CAD6F4",True)
 badge.pack(side="right")
@@ -508,7 +510,7 @@ handoff_button.pack(side="left",expand=True)
 link(controls,"打开 Codex 项目",open_project).pack(side="left",expand=True)
 link(controls,"停止任务",lambda:bot.bridge and bot.bridge.stop()).pack(side="left",expand=True)
 activity=line(home,last_reply,10,muted,gap=3)
-line(home,"点 × 隐藏到右下角托盘，机器人继续运行。点蓝色纸飞机图标恢复窗口。",9,muted,gap=12)
+line(home,"点 × 隐藏到系统托盘，机器人继续运行。点右下角的纸飞机图标恢复窗口。",9,muted,gap=12)
 status=text(dashboard,"请先确认电脑上的 Codex 已登录。",9,muted,wraplength=px(475))
 status.pack(fill="x",padx=px(23),pady=(px(10),0))
 bottom=box(dashboard,paper,20,8)
@@ -664,6 +666,7 @@ if smoke:
     win.update_idletasks()
     install_tray()
     if notification:
+        assert notification.data.icon, "Failed to load the tray icon"
         dialog=tk.Toplevel(win)
         dialog.attributes("-alpha",0)
         win.update_idletasks()

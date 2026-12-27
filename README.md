@@ -1,3 +1,5 @@
+<img src="assets/feishu-codex.png" width="72" alt="Feishu Codex 纸飞机和命令提示符">
+
 # Feishu Codex 3.1 RC4 · Windows 飞书助手
 
 在飞书私聊机器人，由自己的 Windows 电脑运行 Codex App Server。支持手动创建项目智能体、切换私聊、全员协作、独立复核和飞书审批。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。

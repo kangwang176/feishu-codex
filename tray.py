@@ -1,12 +1,11 @@
 """Windows notification-area icon on Tk's existing GUI thread."""
 import ctypes as c
 from ctypes import wintypes as w
-from io import BytesIO
+from pathlib import Path
 from collections import deque
 
-from PIL import Image, ImageDraw
 
-
+ICON = Path(__file__).with_name("assets") / "feishu-codex.ico"
 USER = c.WinDLL("user32", use_last_error=True)
 SHELL = c.WinDLL("shell32", use_last_error=True)
 KERNEL = c.WinDLL("kernel32", use_last_error=True)
@@ -48,8 +47,8 @@ default_proc = api(USER.DefWindowProcW, c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w
 post = api(USER.PostMessageW, w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 find = api(USER.FindWindowW, w.HWND, w.LPCWSTR, w.LPCWSTR)
 notify = api(SHELL.Shell_NotifyIconW, w.BOOL, w.DWORD, c.POINTER(IconData))
-create_icon = api(USER.CreateIconFromResourceEx, w.HICON, c.c_char_p, w.DWORD,
-                  w.BOOL, w.DWORD, c.c_int, c.c_int, w.UINT)
+load_image = api(USER.LoadImageW, w.HICON, w.HINSTANCE, w.LPCWSTR, w.UINT,
+                 c.c_int, c.c_int, w.UINT)
 destroy_icon = api(USER.DestroyIcon, w.BOOL, w.HICON)
 popup = api(USER.CreatePopupMenu, w.HMENU)
 append = api(USER.AppendMenuW, w.BOOL, w.HMENU, w.UINT, c.c_size_t, w.LPCWSTR)
@@ -64,15 +63,9 @@ def restore_existing(name=CLASS):
     return bool(hwnd and post(hwnd, RESTORE, 0, 0))
 
 
-def plane_icon():
-    img = Image.new("RGBA", (64, 64))
-    draw = ImageDraw.Draw(img)
-    draw.ellipse((0, 0, 63, 63), fill="#356BF4")
-    draw.polygon([(10, 28), (53, 13), (43, 51), (30, 35), (43, 22), (24, 32)], fill="white")
-    buf = BytesIO()
-    img.save(buf, format="PNG")
-    png = buf.getvalue()
-    return create_icon(png, len(png), True, 0x30000, 32, 32, 0)
+def tray_icon():
+    size = USER.GetSystemMetrics(49) or 16  # SM_CXSMICON at the current DPI
+    return load_image(None, str(ICON), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
 
 
 class Tray:
@@ -93,7 +86,7 @@ class Tray:
             unregister(name, self.instance)
             raise c.WinError(c.get_last_error())
         self.data = IconData(IconData.info_flags.offset + 4, self.hwnd, 1, 7, TRAY,
-                             plane_icon(), "Feishu Codex · 飞书助手")
+                             tray_icon(), "Feishu Codex · 飞书助手")
 
     def show(self):
         if not self.data.icon:
