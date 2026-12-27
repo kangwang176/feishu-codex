@@ -190,3 +190,60 @@ class QueueTests(TestCase):
         for record in [mixed,turn(text="changed"),turn(status="failed")]:
             with self.assertRaises(HandoffError):
                 extract([record],"c","p")
+
+    def test_persisted_input_precedes_desktop_final(self):
+        self.queue.preflight(self.bindings)
+        def snapshots(sid):
+            if not self.messages:
+                return []
+            record=self.result[0]
+            if reader.call_count<4:
+                # A different app server only has the input, then commentary.
+                return [dict(record,items=record["items"][:reader.call_count-1]),turn("unrelated")]
+            return [record]
+        with patch.object(self.queue,"recent",side_effect=snapshots) as reader, \
+             patch.object(self.b.stopped,"wait",side_effect=[False,False,False,True]):
+            result=self.queue.ask(self.b.state(),"test",None,Mock())
+        self.assertEqual(result,"draft")
+        self.assertEqual(len(self.messages),1)
+
+    def test_completed_without_final_still_times_out(self):
+        self.queue.preflight(self.bindings)
+        original=self.rpc
+        def rpc(method,**params):
+            response=original(method,**params)
+            if method=="thread/queue/add":
+                self.result[0]["items"].pop()
+            return response
+        self.s.rpc.side_effect=rpc
+        with patch.object(self.b.stopped,"wait",return_value=False), \
+             patch("desktop_queue.time.monotonic",side_effect=[0,91,1201]), \
+             self.assertRaisesRegex(HandoffError,"超时"):
+            self.queue.ask(self.b.state(),"test",None,Mock())
+        self.assertEqual(len(self.messages),1)
+
+    def test_duplicate_terminal_and_explicit_error_fail_closed(self):
+        duplicate=turn()
+        duplicate["items"].append(duplicate["items"][-1])
+        for record in (duplicate,turn(answer=" "),dict(turn(),error={"message":"failed"}),
+                       dict(turn(),status="interrupted",items=turn()["items"][:1])):
+            with self.assertRaises(HandoffError):
+                extract([record],"c","p")
+
+    def test_cross_process_normalized_interrupted_is_not_a_final(self):
+        pending=dict(turn(status="interrupted"),startedAt=2000,completedAt=None,
+                     durationMs=None,error=None)
+        self.assertIsNone(extract([pending],"c","p"))
+        self.result=[pending]
+        with patch("desktop_queue.time.time",return_value=2010):
+            self.assertEqual(activity(self.s,self.b.sid(),{"p"}),("running",False))
+            with self.assertRaises(HandoffError):
+                self.queue.preflight(self.bindings)
+        with patch("desktop_queue.time.time",return_value=4000):
+            self.assertEqual(activity(self.s,self.b.sid(),{"p"}),("idle",False))
+        for change in [dict(completedAt=2005),dict(durationMs=500),dict(error={"message":"abort"}),
+                       dict(status="completed",completedAt=2005,items=pending["items"][:1])]:
+            with self.assertRaises(HandoffError):
+                extract([{**pending,**change}],"c","p")
+        final=dict(pending,status="completed",completedAt=2016)
+        self.assertEqual(extract([final],"c","p"),"answer")

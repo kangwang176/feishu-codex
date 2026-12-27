@@ -1,8 +1,14 @@
 <img src="assets/feishu-codex.png" width="72" alt="Feishu Codex 纸飞机和命令提示符">
 
-# Feishu Codex 4.0 Alpha 4 · Windows 飞书助手
+# Feishu Codex 4.0 Alpha 4.2 · Windows 飞书助手
 
 在飞书私聊机器人，由自己的 Windows 电脑运行 Codex App Server。支持手动创建项目智能体、切换私聊、全员协作、独立复核和飞书审批。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。
+
+## 四人协作实训
+
+[明早的客户培训，今天下午换场地](docs/office-drill.md) · [离线试算页](docs/office-drill.html)（下载后用浏览器打开）
+
+练习用一条飞书消息让项目经理、采购、现场运营、财务复核整理三份报价，给出审批截止时间、增员上限和待发通知。材料含虚构原题、运行步骤、参考答案和评分标准。保留现有四个会话，按题目临时分工。
 
 ## 飞书遥控 Windows Codex 原会话（Alpha 2 实验功能）
 
@@ -18,13 +24,15 @@ Windows Codex 已打开角色、空闲却仍持有写锁时，可让它自己执
 
 **工作机制**　单独启动的本机 App Server 只通过公开协议核对原项目、固定绑定、持有进程和队列，用 `thread/queue/add` 发送并按 `clientUserMessageId` 配对 `thread/turns/list` 中的用户消息和最终答案。不恢复会话、不创建分支、不转移写锁、不自动重放。预检仅识别同一 Windows 商店版 Codex 进程持有的原会话，进程状态是瞬时快照，无法保证后续一直由该进程接收。等待领取约 90 秒，等待完成约 20 分钟。多轮协作依赖桌面模型按要求返回 JSON，格式错误即停止。原 `/team`、`/pair`、网页任务和 `/live` 均不自动改用此模式。
 
+**Alpha 4.2 跨进程读取**　另一个 App Server 读取桌面正在执行的轮次时，可能把未结束的轮次暂时显示为已中断，见 [Codex 的 normalize_thread_turns_status](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/thread_processor.rs)。助手检查开始时间、结束时间、耗时和错误信息。没有结束证据的临时快照继续等待同一个输入编号，仍受原超时限制，不重复投递。确认已中断、失败、混入其他输入或终稿不唯一时停止交接。
+
 参考 [OpenAI App Server 文档](https://developers.openai.com/codex/app-server/)、[队列处理实现](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/thread_queue_processor.rs)、[跨进程队列监听](https://github.com/openai/codex/blob/main/codex-rs/ext/queue/src/service.rs) 和 [社区验证记录](https://github.com/openai/codex/issues/61773#issuecomment-7247316971)。
 
-## 4.0 Alpha 4 本机网页控制台
+## 4.0 Alpha 4.2 本机网页控制台
 
 **在 Codex 里使用**　可直接说「打开飞书助手」。按本仓库的启动指引，Codex 会优先复用当前对话的侧边浏览器，后台尚未运行时用 `FeishuCodex.exe --background` 静默启动。也可以在 Windows Codex 中按 Ctrl + T，打开 [本机控制台](http://127.0.0.1:19510/)。侧边页和外部浏览器分别授权。独立双击 EXE 仍使用 Windows 默认浏览器。
 
-退出旧版，再双击 `dist\v4.0-alpha4\FeishuCodex.exe`。已有绑定自动复用。后台只监听 [http://127.0.0.1:19510/](http://127.0.0.1:19510/)，可收藏此地址。默认无任务栏窗口和托盘图标。关闭标签页或整个浏览器后飞书继续运行。再次双击 EXE 会通知同一后台打开网页。后台已停时需先启动 EXE。端口被占用时会提示并退出，不连接飞书，请勿在未知页面输入凭据。
+退出旧版，再双击 `dist\v4.0-alpha4.2\FeishuCodex.exe`。已有绑定自动复用。后台只监听 [http://127.0.0.1:19510/](http://127.0.0.1:19510/)，可收藏此地址。默认无任务栏窗口和托盘图标。关闭标签页或整个浏览器后飞书继续运行。再次双击 EXE 会通知同一后台打开网页。后台已停时需先启动 EXE。端口被占用时会提示并退出，不连接飞书，请勿在未知页面输入凭据。
 
 1. **首次使用**　填写容易辨认的浏览器名称，点「申请授权」和「在 Windows 中确认」。核对网页和 Windows 确认窗口的编号，只有本人发起且编号相同时才选「是」。首次授权或全部撤销后都可使用此方法。
 2. **添加 Codex 侧边浏览器**　在侧边浏览器打开同一地址，申请授权。在已授权的浏览器进入「连接与设置 → 浏览器授权」，核对编号后允许，或使用 Windows 确认。请求 3 分钟有效。每个浏览器配置文件单独授权，可撤销其他浏览器或退出当前登录。已投递的任务不会因撤销而停止。
@@ -235,7 +243,7 @@ Windows Codex 显示空闲只说明当前没有生成。已加载的会话可能
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
-在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v4.0-alpha4\FeishuCodex.exe`。运行 `.\dist\v4.0-alpha4\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
+在项目目录打开 PowerShell。使用 uv 和 Python 3.12，先运行 `.\install.cmd`，再运行 `.\build.cmd`。双击 `dist\v4.0-alpha4.2\FeishuCodex.exe`。运行 `.\dist\v4.0-alpha4.2\FeishuCodex.exe --self-test` 进行离线自检，退出码 0 表示通过，不代表飞书已连通。开发测试使用 Codex CLI 0.177.3。
 
 脚本会查找 uv，缺失时尝试用 WinGet 安装。随后建立独立 Python 3.12 环境，安装飞书 SDK，检查 Codex 版本、登录和 SDK。看到 `OK: Codex CLI + login + Feishu SDK` 即通过。若没有 WinGet，可先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，重开终端后重试。
 

@@ -50,6 +50,24 @@ def owner_kind(sid,assistant_pid):
     return "desktop" if packaged_owner(holders) else "external"
 
 
+def open_snapshot(turn):
+    """A foreign reader can see an unfinished turn normalized to interrupted.
+
+    See normalize_thread_turns_status in Codex app-server/thread_processor.rs.
+    Never accept this snapshot as a final answer. Only with explicit null
+    completion metadata and no error can it still be pending.
+    """
+    return (turn.get("status")=="interrupted" and "completedAt" in turn
+            and turn["completedAt"] is None and turn.get("durationMs") is None
+            and not turn.get("error") and isinstance(turn.get("startedAt"),int))
+
+
+def active_turn(turn):
+    # A genuinely abandoned snapshot should not block new work indefinitely.
+    return turn["status"]=="inProgress" or (open_snapshot(turn)
+            and time.time()-turn["startedAt"]<1200)
+
+
 def activity(reader,sid,projects):
     """Read only metadata. The reader does not subscribe to the thread."""
     info=reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
@@ -59,7 +77,7 @@ def activity(reader,sid,projects):
     turns=reader.rpc("thread/turns/list",threadId=sid,limit=1,sortDirection="desc",
                      itemsView="notLoaded")["data"]
     queued=bool(reader.rpc("thread/queue/list",threadId=sid,limit=1)["data"])
-    running=(info.get("status") or {}).get("type")=="active" or any(t["status"]=="inProgress" for t in turns)
+    running=(info.get("status") or {}).get("type")=="active" or any(active_turn(t) for t in turns)
     return ("running" if running else "queued" if queued else "idle"),queued
 
 
@@ -86,10 +104,16 @@ def extract(turns,cid,prompt):
             continue
         if len(users)!=1 or [c.get("text") for c in users[0]["content"]]!=[prompt]:
             raise HandoffError("桌面输入已变化，未回传混合轮次。")
-        if turn["status"]=="inProgress":
+        if turn["status"]=="inProgress" or open_snapshot(turn):
             return None
         answers=[i["text"] for i in items if i.get("type")=="agentMessage" and i.get("phase")=="final_answer"]
-        if turn["status"]!="completed" or len(answers)!=1 or not answers[0].strip():
+        # A separate app-server can reconstruct a "completed" turn from the
+        # persisted input before the desktop has written its final response.
+        # Keep polling the same clientId within ask's claimed-turn deadline.
+        if (turn["status"]=="completed" and not answers and not turn.get("error")
+                and turn.get("completedAt") is None):
+            return None
+        if turn["status"]!="completed" or turn.get("error") or len(answers)!=1 or not answers[0].strip():
             raise HandoffError("桌面轮次未正常结束或无唯一终稿，请核对原记录。")
         return answers[0]
     return None
@@ -136,7 +160,7 @@ class DesktopQueue:
             raise HandoffError(label+" 未由同一 Windows Codex 持有。请先在桌面打开对应会话，等它空闲。")
         self.pid=pid
         if (self.reader.rpc("thread/queue/list",threadId=sid,limit=1)["data"]
-                or any(t["status"]=="inProgress" for t in self.recent(sid))):
+                or any(active_turn(t) for t in self.recent(sid))):
             raise HandoffError(label+" 正在运行或已有排队消息，未追加。")
         return sid
 
