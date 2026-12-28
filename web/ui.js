@@ -172,8 +172,8 @@ function render(s){
  $("count").textContent=s.roles.filter(r=>r.bound).length;
  $("loaded").textContent=s.roles.filter(r=>r.owner==="desktop").length;
  $("folder").textContent=s.folder;
- $("scope").hidden=!s.feishuProject;
- $("scope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定")+"。网页工作台和聊天记录仍使用 feishu-codex。飞书发 /use default 可返回。":"";
+ $("feishuScope").hidden=!s.feishuProject;
+ $("feishuScope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定")+"。网页工作台和聊天记录仍使用 feishu-codex。飞书发 /use default 可返回。":"";
  $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
  $("tray").checked=!!s.tray;$("tray").disabled=s.tray==null;

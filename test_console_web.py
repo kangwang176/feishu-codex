@@ -1,5 +1,6 @@
 """Loopback protocol and scheduler tests, using synthetic roles only."""
 import json
+from html.parser import HTMLParser
 import tempfile
 import threading
 import uuid
@@ -44,6 +45,18 @@ class ConsoleTests(TestCase):
             return r.status,r.read()
         finally:
             c.close()
+
+    def test_feishu_project_and_composer_hints_have_unique_ids(self):
+        ids={}
+        class Elements(HTMLParser):
+            def handle_starttag(parser,tag,attrs):
+                key=dict(attrs).get("id")
+                if key:
+                    self.assertNotIn(key,ids)
+                    ids[key]=tag
+        Elements().feed(self.request("/")[1].decode())
+        self.assertEqual(ids["feishuScope"],"article")
+        self.assertEqual(ids["scope"],"small")
 
     def test_only_assets_public(self):
         for path in FILES:
