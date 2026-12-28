@@ -2,6 +2,8 @@
 import ctypes as c
 from ctypes import wintypes as w
 import os
+import json
+import local_tls
 import queue
 import subprocess
 import sys
@@ -15,7 +17,7 @@ if sys.stderr is None:
 import bot
 import tray
 from assistant_runtime import Runtime
-from console_web import WebServer,Console,PORT
+from console_web import WebServer,Console
 
 
 def message(text,confirm=False):
@@ -82,7 +84,7 @@ def serve(runtime,events):
         try:
             web.open()
         except OSError:
-            message(f"请在浏览器打开 http://127.0.0.1:{PORT}/")
+            message(f"请在浏览器打开 {web.origin}/")
 
     def quit_tray():
         try:
@@ -94,15 +96,16 @@ def serve(runtime,events):
     panel=Console(bot,lambda:runtime.online,runtime=runtime,request_exit=finish,
                   set_icon=lambda v:events.put("show" if v else "hide"))
     try:
-        web=WebServer(panel,confirm=authorize)
-    except (OSError,ValueError) as err:
+        web=WebServer(panel,confirm=authorize,tls=local_tls.context(bot.root),fallback=True)
+    except (OSError,ValueError):
         icon.close()
-        if getattr(err,"winerror",None) in (10048,10013):
-            message(f"本机端口 {PORT} 已被占用或不可用。未启动机器人。请检查占用程序，勿在未知页面输入凭据。")
-        else:
-            message("无法启动控制台。请检查 Windows 用户、授权文件和本机网络设置。")
+        message("无法启动控制台。请检查 Windows 用户、HTTPS 证书、授权文件和本机网络设置。")
         return 1
+    endpoint=bot.root/"console.json"
     try:
+        temp=endpoint.with_suffix(".tmp")
+        temp.write_text(json.dumps(dict(pid=os.getpid(),url=web.origin+"/")),encoding="utf8")
+        temp.replace(endpoint)
         if panel.icon_pref.exists():
             icon.show()
         runtime.restore()
@@ -123,6 +126,7 @@ def serve(runtime,events):
                 break
     finally:
         web.close()
+        endpoint.unlink(missing_ok=True)
         icon.close()
         if bot.bridge and bot.bridge.server:
             bot.bridge.server.close()
@@ -179,6 +183,16 @@ def main():
     tray.USER.SetProcessDPIAware()
     if sys.argv[1:]==["--self-test"]:
         return self_test()
+    if sys.argv[1:]==["--enable-https"]:
+        if not message("为当前 Windows 用户信任本机 127.0.0.1 的 HTTPS 服务器证书？不会安装通用 CA。重启后需要重新授权浏览器。",True):
+            return 1
+        try:
+            local_tls.enable(bot.root)
+        except Exception:
+            message("未确认 HTTPS 证书信任，请核对 Windows 提示和证书设置。")
+            return 1
+        message("HTTPS 已配置。请退出旧后台再启动本版本。")
+        return 0
     restarting="--restart-wait" in sys.argv
     mutex=acquire(restarting)
     if not mutex:

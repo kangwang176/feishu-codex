@@ -18,8 +18,8 @@ def digest(header):
 
 
 class Access:
-    def __init__(self,root,confirm=None):
-        self.file=root/"browsers.dpapi"
+    def __init__(self,root,confirm=None,*,secure=False):
+        self.file=root/("browsers-tls.dpapi" if secure else "browsers.dpapi")
         self.lock=threading.RLock()
         self.confirm=confirm
         self.pending={}

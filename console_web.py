@@ -1,5 +1,6 @@
 """Loopback web console for the single, owner-bound Windows assistant."""
 import json
+import errno
 import os
 import socket
 import subprocess
@@ -317,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200,(ROOT/name).read_bytes(),mime)
 
     def do_POST(self):
-        if (not self.valid_host() or self.headers.get_all("Origin")!=["http://"+self.server.host]
+        if (not self.valid_host() or self.headers.get_all("Origin")!=[self.server.origin]
             or len(self.headers.get_all("Content-Length",[]))!=1
             or self.headers.get_content_type()!="application/json" or "Transfer-Encoding" in self.headers):
             # An unread POST body can reset the Windows socket before the 403 arrives.
@@ -364,15 +365,34 @@ class WebServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
 
-    def __init__(self,console,*,port=PORT,confirm=None):
-        self.access=Access(console.bot.root,confirm)
-        super().__init__(("127.0.0.1",port),Handler)
+    def __init__(self,console,*,port=PORT,confirm=None,tls=None,fallback=False):
+        self.tls=tls
+        self.access=Access(console.bot.root,confirm,secure=tls is not None)
+        try:
+            super().__init__(("127.0.0.1",port),Handler)
+        except OSError as error:
+            if not fallback or (error.errno not in (errno.EADDRINUSE,errno.EACCES)
+                                and getattr(error,"winerror",None) not in (10013,10048)):
+                raise
+            super().__init__(("127.0.0.1",0),Handler)
         self.console=console
         self.host="127.0.0.1:"+str(self.server_port)
+        self.origin=("https://" if tls else "http://")+self.host
         threading.Thread(target=self.serve_forever,args=(0.15,),daemon=True).start()
 
+    def finish_request(self,request,client_address):
+        if not self.tls:
+            return super().finish_request(request,client_address)
+        # The handshake belongs to a bounded worker, never the accept loop.
+        request.settimeout(6)
+        try:
+            with self.tls.wrap_socket(request,server_side=True) as secure:
+                super().finish_request(secure,client_address)
+        except OSError:
+            return
+
     def open(self):
-        os.startfile("http://"+self.host+"/")
+        os.startfile(self.origin+"/")
 
     def close(self):
         self.console.monitor.close()
