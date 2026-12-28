@@ -125,7 +125,7 @@ class FlowCard:
                             elements=original["elements"]+[buttons(back)])
             self.focus = ""
         row=self.current_row()
-        members=tuple(b.agents.members)
+        members=tuple(b.feishu_members)
         if row and row["end"] is None:
             row["elapsed"]=max(row.get("elapsed",0),int(monotonic()-row["start"])//15*15)
         return render(row,self.token,self.focus,b.run_id,p,b.stopped.is_set(),
@@ -137,7 +137,7 @@ class FlowCard:
         with b.lock:
             if token!=self.token or monotonic()>=self.until:
                 return
-            key=graph_key(self.current_row(),b.agents.members)
+            key=graph_key(self.current_row(),b.feishu_members)
             if key in self.images or monotonic()<self.retry_at or self.focus=="preview":
                 return
         try:
@@ -206,7 +206,7 @@ class FlowCard:
                 b.stop()
             elif target=="overview":
                 self.focus = ""
-            elif target in NODES or target in b.agents.members or target in ("links","nodes"):
+            elif target in NODES or target in b.feishu_members or target in ("links","nodes"):
                 self.focus = target if target!=self.focus else ""
             elif target=="refresh":
                 self.retry_at=0

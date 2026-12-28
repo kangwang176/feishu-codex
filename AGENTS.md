@@ -10,7 +10,9 @@
 
 用户要求安装本项目时，先读 README.md。只在此仓库内建立 .venv。已有可用环境时复用。无需 SSH、云服务器、代理配置或 OpenAI API Key。
 
-所有安装和本机运行必须使用专用 Codex 项目 feishu-codex。固定目录为 %USERPROFILE%\Documents\Codex\feishu-codex，父目录有联接时使用解析后的实际路径。使用项目接口按目录复用或登记，禁止以下载目录、源码仓库或其他项目作为飞书工作目录。用 codex app 打开该路径，核对 project/list 和按 projectId 查询的 thread/list。后台登记和用户侧栏可见性分别验证，禁止直接改写 Codex 内部数据库。
+安装、后台工作目录、网页工作台和新建会话使用专用 Codex 项目 feishu-codex。固定目录为 %USERPROFILE%\Documents\Codex\feishu-codex，父目录有联接时使用解析后的实际路径。使用项目接口按目录复用或登记，禁止以下载目录、源码仓库或其他项目作为后台工作目录。用 codex app 打开该路径，核对 project/list 和按 projectId 查询的 thread/list。后台登记和用户侧栏可见性分别验证，禁止直接改写 Codex 内部数据库。
+
+4.1 起，绑定人在飞书通过 /use 和 /bind 明确选择的外部会话，只通过 Windows 桌面队列接续。外部项目的主会话和独立复核绑定与专用项目分别保存。不得自动改写项目归属或接管写锁。投递前核对确认卡和会话，测试后按用户要求返回原项目。
 
 1. 优先使用已核验 SHA-256 的 Windows 发布版 EXE，安装包自带 Python 和 SDK。需要从源码构建时，在 Windows 仓库根目录执行 `.\install.cmd`，核对退出码。脚本安装 uv、Python 和飞书 SDK，检查本地 Codex CLI 和登录。缺少 Codex CLI 时优先查找桌面版自带的 codex.exe，已有 npm 时可用 `npm install -g @openai/codex`。需要登录时由用户在自己的终端运行 `codex login`。修复后重跑自检，运行 build.cmd 打包。
 2. 用户同意使用订阅额度测试时运行 `.\.venv\Scripts\python.exe -X utf8 bot.py --smoke`。这只验证 Codex，不能证明飞书已经连通。

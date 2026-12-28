@@ -120,7 +120,8 @@ def extract(turns,cid,prompt):
 
 
 class DesktopQueue:
-    def __init__(self,reader,stopped):
+    def __init__(self,reader,stopped,scope=None):
+        self.scope=scope
         self.reader=reader
         self.stop=stopped
         self.roles={}
@@ -136,17 +137,18 @@ class DesktopQueue:
                 raise MissingRecord()
             self.roles[state]=(label,sid)
             self.check(state)
-        if self.project not in local_projects(self.reader):
+        if not self.scope and self.project not in local_projects(self.reader):
             raise WrongProject()
 
     def recent(self,sid):
         return self.reader.rpc("thread/turns/list",threadId=sid,limit=4,
                                sortDirection="desc",itemsView="full")["data"]
 
-    def check(self,state):
-        if self.stop.is_set():
-            raise InterruptedError()
-        label,sid=self.roles[state]
+    def validate(self,state,sid):
+        if self.scope:
+            info=self.reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
+            self.scope.check(self.reader,state,sid,info)
+            return
         if not state.exists() or state.read_text().strip()!=sid:
             raise MissingRecord()
         info=self.reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
@@ -155,6 +157,12 @@ class DesktopQueue:
                 or self.project and self.project!=info["projectId"]):
             raise WrongProject()
         self.project=info["projectId"]
+
+    def check(self,state):
+        if self.stop.is_set():
+            raise InterruptedError()
+        label,sid=self.roles[state]
+        self.validate(state,sid)
         pid=desktop_owner(sid)
         if not pid or (self.pid and self.pid!=pid):
             raise HandoffError(label+" 未由同一 Windows Codex 持有。请先在桌面打开对应会话，等它空闲。")
@@ -182,13 +190,15 @@ class DesktopQueue:
             start=time.monotonic()
             claimed=False
             while not self.stop.wait(2):
-                if not state.exists() or state.read_text().strip()!=sid:
+                if not self.scope and (not state.exists() or state.read_text().strip()!=sid):
                     raise MissingRecord()
                 if desktop_owner(sid)!=self.pid:
                     raise HandoffError("桌面持有进程发生变化，已停止跟进，请检查桌面队列。")
                 turns=self.recent(sid)
                 answer=extract(turns,cid,prompt)
                 if answer is not None:
+                    if self.scope:
+                        self.validate(state,sid)
                     return answer
                 if not claimed and any(i.get("type")=="userMessage" and i.get("clientId")==cid
                                        for t in turns for i in t["items"]):

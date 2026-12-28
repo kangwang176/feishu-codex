@@ -172,6 +172,8 @@ function render(s){
  $("count").textContent=s.roles.filter(r=>r.bound).length;
  $("loaded").textContent=s.roles.filter(r=>r.owner==="desktop").length;
  $("folder").textContent=s.folder;
+ $("scope").hidden=!s.feishuProject;
+ $("scope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定")+"。网页工作台和聊天记录仍使用 feishu-codex。飞书发 /use default 可返回。":"";
  $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
  $("tray").checked=!!s.tray;$("tray").disabled=s.tray==null;
@@ -182,7 +184,7 @@ function render(s){
  $("answer").hidden=!s.answer;
  if(s.answer){$("answerTitle").textContent="网页答复 #"+s.answer.number;if($("answerBody").textContent!==s.answer.text)$("answerBody").textContent=s.answer.text}
  const t=s.task;
- $("taskTitle").textContent=t?[t.source,t.desktop?"桌面队列":"",t.mode,"#"+t.number,t.clock].filter(Boolean).join(" · "):"等待第一项任务";
+ $("taskTitle").textContent=t?[t.source,t.project,t.desktop?"桌面队列":"",t.mode,"#"+t.number,t.clock].filter(Boolean).join(" · "):"等待第一项任务";
  $("stop").hidden=!s.running;
  $("stop").dataset.number=t?.number??"";
  $("approval").textContent=s.pending?"等待本人确认，请在飞书中操作。":"";

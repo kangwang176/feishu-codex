@@ -13,6 +13,7 @@ from server import Server, WriterBusy, WrongProject, MissingRecord, writer_statu
 from project import ensure_project
 from pipeline import Pipeline, node_info
 from agents import Agents, FIXED
+from projects import Projects, code
 from exchange import collaborate, InvalidCard
 from model_menu import ModelMenu
 from flow_card import FlowCard
@@ -34,6 +35,9 @@ HELP = """Feishu Codex · 使用说明
 /topology  横向协作图
 /status  当前任务和模型
 /sessions  检查各角色的会话占用
+/projects  列出本机项目，/use 项目名 切换
+/sessions 关键词  在其他项目查会话，/bind 主会话 S编号
+/unlink 角色名  解除外部绑定，/use default 回专用项目
 /receipt  检查 🤔 权限和最近一次回执
 /live  检查本机共享服务和已加载的角色
 /live ask 问题  接续当前角色已加载的空闲会话（实验）
@@ -83,6 +87,7 @@ class Bridge:
         self.probe_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
         self.agents=Agents(self.prefix)
+        self.projects=Projects(self.prefix)
         self.receipts=Receipts(bot.root/(self.prefix.name+".receipt.json"))
         self.receipt_check=threading.Lock()
         self.wait_choice=None
@@ -104,6 +109,10 @@ class Bridge:
         if role not in FIXED:
             return self.agents.state(role)
         return Path(str(self.prefix)+("" if role=="main" else "-review"))
+
+    @property
+    def feishu_members(self):
+        return self.projects.members if self.projects.active else self.agents.members
 
     def sid(self,role="main"):
         file=self.state(role)
@@ -198,6 +207,8 @@ class Bridge:
         with self.lock:
             run=self.run_id
             info=f"项目：{self.folder.name}\n私聊：{self.agents.roles[self.agents.current]}\n{self.phase}\n\n{self.flow.summary()}\n\n下次任务设置\n{self.models.describe()}\n\n发送 /status 刷新，/help 查看指令。"
+            if self.projects.active:
+                info=self.projects.describe()+"\n"+self.phase+"\n"+self.flow.summary()+"\n沿用桌面模型与权限。"
         info+="\n"+self.receipts.describe()+" · /receipt 查权限"
         self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
@@ -437,7 +448,7 @@ class Bridge:
                 self.phase="处理中"
                 if not self.stopped.is_set():
                     self.flow.step("gate",outcome)
-                    if previous and previous["current"] in self.agents.roles:
+                    if previous and previous["current"] in previous["states"]:
                         self.flow.step(previous["current"],"已回传审批结果")
 
     def configure_models(self,mid,text):
@@ -475,13 +486,63 @@ class Bridge:
                     self.managing=False
         self.bot.reply(mid,result)
 
+    def project_command(self,mid,text):
+        try:
+            old=self.projects.active
+            if text in ("/use default","/use feishu-codex") or text.split()[0] in ("/switch","/unlink"):
+                result=self.projects.command(None,text)
+            else:
+                with self.lookup() as reader:
+                    result=self.projects.command(reader,text)
+            if self.projects.active!=old:
+                with self.lock:
+                    self.topology.token=""
+                    self.flow.reset()
+        except WrongProject:
+            result="项目或会话归属已变化，未更换绑定。发 /projects 重新核对。"
+        except ValueError as err:
+            result=str(err) if type(err) is ValueError else "绑定数据异常。"
+        except Exception:
+            result="无法完成项目操作，请检查本机 Codex 登录和目录，发 /projects 核对。"
+        finally:
+            with self.lock:
+                self.managing=False
+        self.bot.reply(mid,result)
+
     def submit(self,mid,text):
         text=text.strip()
         if text.startswith("／"):
             text="/"+text[1:]
         cmd=text.split(maxsplit=1)[0] if text else ""
-        if cmd.startswith(("/new","/archive","/switch","/agents")) and cmd not in ("/new","/switch","/archive","/agents"):
+        prefixes=("/new","/archive","/switch","/agents","/team","/bind","/unlink","/use","/projects","/sessions")
+        if cmd.startswith(prefixes) and cmd not in (*prefixes,"/team!"):
             return self.bot.reply(mid,"指令和名称之间请留空格。例如 /new 研究员 提出方案。未执行任务。")
+        with self.lock:
+            scoped=self.projects.active
+            managing=self.managing
+            project_cmd=(cmd in ("/projects","/use","/bind","/unlink") or
+                         (scoped and cmd in ("/sessions","会话状态","/switch")))
+            if project_cmd and not managing and not self.run_id:
+                self.managing=True
+                text=" ".join(text.split(maxsplit=1))
+                if cmd=="会话状态":
+                    text="/sessions"
+                threading.Thread(target=self.project_command,args=(mid,text),daemon=True).start()
+                return
+        if project_cmd or (managing and cmd not in ("/status","/help","/stop")):
+            return self.bot.reply(mid,"请等当前任务或成员操作结束再试。")
+        if scoped:
+            if cmd=="/agents":
+                return self.bot.reply(mid,self.projects.describe())
+            if cmd in ("/new","/archive","/live","共享状态","/model","/models","/effort","/team!"):
+                return self.bot.reply(mid,"其他项目只接续桌面会话。用 /bind、/switch、/unlink 管理，/use default 返回。")
+            if cmd in ("/team","/pair"):
+                text="/desktop "+text[1:]
+                cmd="/desktop"
+            elif not cmd.startswith("/") and text not in ("帮助","使用说明","置顶说明","回执诊断"):
+                text="/desktop ask "+text
+                cmd="/desktop"
+        roster=self.projects if scoped else self.agents
         if cmd=="/agents":
             return self.send_card(mid,card("项目智能体",self.agents.describe()))
         if cmd in ("/new","/switch","/archive"):
@@ -525,7 +586,7 @@ class Bridge:
                 return self.bot.reply(mid,"桌面指令请限制在 1200 字内，且不使用双向控制符。")
             if parts[1]=="pair":
                 args=parts[2].split(maxsplit=1)
-                if len(args)!=2 or args[0] not in self.agents.members:
+                if len(args)!=2 or args[0] not in roster.members:
                     return self.bot.reply(mid,f"用法 {cmd} pair 自建角色名 问题。")
                 parts[2]=" ".join(args)
             text=" ".join(parts)
@@ -541,13 +602,19 @@ class Bridge:
         elif cmd.startswith("/") and text!="/card":
             return self.bot.reply(mid,"指令未识别，请检查空格或发送「帮助」。未执行任务。")
         with self.lock:
-            busy=self.managing or bool(self.run_id)
+            busy=self.managing or bool(self.run_id) or scoped!=self.projects.active
             if not busy:
+                if scoped and cmd=="/desktop":
+                    required={"team":["main","review"],"pair":["review",parts[2].split()[0]],
+                              "ask":[roster.current]}[parts[1]]
+                    if not all(k in roster.roles for k in required):
+                        return self.bot.reply(mid,"请先用 /sessions 和 /bind 绑定参与者。全员协作需要主会话和独立复核。")
                 self.run_id=secrets.token_urlsafe(20)
                 self.stopped.clear()
                 self.phase="准备中"
                 route=text.split(" ",1)[1] if cmd in ("/live","/desktop") and parts[1]!="ask" else None
-                self.flow.begin("/"+route if route else text,self.agents.members,self.agents.current,desktop=cmd=="/desktop")
+                self.flow.begin("/"+route if route else text,roster.members,roster.current,
+                                desktop=cmd=="/desktop",project=self.projects.title if scoped else "")
         if busy:
             self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
             return
@@ -623,6 +690,12 @@ class Bridge:
             return number
 
     def run_model(self,mid,text,settings,web_role=None):
+        scope=self.projects if not web_role and self.projects.active else None
+        if scope and not text.startswith("/desktop "):
+            raise WrongProject()
+        roster=scope or self.agents
+        state_for=(lambda k:k) if scope else self.state
+        sid_for=(lambda k:scope.team["links"][k]["id"]) if scope else self.sid
         if text.startswith("/live ask "):
             return self.run_live(text.removeprefix("/live ask "))
         shared=text.startswith(("/live team ","/live pair "))
@@ -635,7 +708,7 @@ class Bridge:
                 if self.server:
                     raise live.HandoffError("本机服务仍在使用中，未投递。")
                 self.server=engine=Server(self.bot.codex_path(),self.folder)
-            dispatch=DesktopQueue(engine,self.stopped)
+            dispatch=DesktopQueue(engine,self.stopped,scope) if scope else DesktopQueue(engine,self.stopped)
         elif shared:
             text="/"+text.removeprefix("/live ")
             if ensure_project()!=self.folder:
@@ -650,12 +723,12 @@ class Bridge:
         pair=text.startswith("/pair ")
         if pair:
             _,author,question=text.split(" ",2)
-            if author not in self.agents.members or not self.state("review").exists():
+            if author not in roster.members or ("review" not in roster.roles if scope else not self.state("review").exists()):
                 raise MissingRecord()
             roles=[author,"review"]
         else:
-            roles=["main",*self.agents.members,"review"] if team else [web_role or self.agents.current]
-        participants=[(self.agents.roles[k],self.state(k)) for k in roles]
+            roles=["main",*roster.members,"review"] if team else [web_role or roster.current]
+        participants=[(roster.roles[k],state_for(k)) for k in roles]
         notified=set()
 
         def waiting(label,message):
@@ -667,9 +740,12 @@ class Bridge:
 
         try:
             if desktop:
-                dispatch.preflight([(self.agents.roles[k],self.state(k),self.sid(k)) for k in roles])
-                roster="、".join(label for label,_ in participants)
-                if web_role is None and not self.approval(mid,desktop=roster+"\n"+text):
+                dispatch.preflight([(roster.roles[k],state_for(k),sid_for(k)) for k in roles])
+                summary="、".join(label for label,_ in participants)
+                if scope:
+                    summary=scope.title+"\n"+"\n".join(
+                        roster.roles[k]+" · "+scope.team["links"][k]["title"]+" · "+code("S",sid_for(k)) for k in roles)
+                if web_role is None and not self.approval(mid,desktop=summary+"\n"+text):
                     return "未确认桌面任务，未投递。"
             elif shared:
                 engine.reserve_loaded([(self.state(k),self.sid(k)) for k in roles],self.stopped)
@@ -685,15 +761,15 @@ class Bridge:
         def ask(role,msg,schema=None):
             if self.stopped.is_set():
                 raise InterruptedError()
-            label=self.agents.roles[role]
-            if role in self.agents.members:
-                msg="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。禁止自动创建分支或子智能体。\n"+msg
+            label=roster.roles[role]
+            if role in roster.members:
+                msg="你是"+role+"。职责为"+roster.members[role]["duty"]+"。禁止自动创建分支或子智能体。\n"+msg
             def progress(stage):
                 self.phase=label+" · "+stage
                 self.flow.step(role,stage)
-            progress("正在处理" if self.state(role).exists() else "正在创建会话")
+            progress("正在处理" if scope or self.state(role).exists() else "正在创建会话")
             if desktop:
-                return dispatch.ask(self.state(role),msg,schema,progress)
+                return dispatch.ask(state_for(role),msg,schema,progress)
             if shared:
                 state=self.state(role)
                 return engine.handoff(engine.reserved[state],state,"仅做文字协作，不调用工具或读取文件。\n"+msg,
@@ -706,7 +782,7 @@ class Bridge:
             return collaborate(question,ask,self.flow,self.stopped,decide,author=author)
         if team:
             return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
-                decide,text.startswith("/team! "),self.agents.members)
+                decide,text.startswith("/team! "),roster.members)
         else:
             return ask(roles[0],text.removeprefix("/ask ") if desktop else text)
 
@@ -750,7 +826,7 @@ class Bridge:
             if isinstance(err,InvalidCard):
                 reason="协作卡格式无效或过长，已停止，未自动通过。"
             elif isinstance(err,WrongProject):
-                reason="会话目录与固定项目不符，已停止。请检查 feishu-codex 项目。"
+                reason="项目、会话或目录不符，已停止。请核对原绑定。"
             elif isinstance(err,WriterBusy):
                 label=err.args[0] if err.args else node_info(key)[0]
                 reason=f"{label}仍被占用。请在桌面端结束该角色的操作，释放后重新发送。未创建分支。"

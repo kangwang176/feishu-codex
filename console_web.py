@@ -135,6 +135,9 @@ class Console:
         if not b:
             return result
         with b.lock:
+            if b.projects.active:
+                result["feishuProject"]=b.projects.title
+                result["feishuRoles"]=list(b.projects.roles.values())
             roles,ids,states=b.binding_status()
             server=b.server
             pid=server.proc.pid if server and server.proc.poll() is None else None
@@ -150,7 +153,7 @@ class Console:
                 model=models.get(k,{})
                 duty=b.agents.members[k]["duty"] if k in b.agents.members else ("调度与汇总" if k=="main" else "独立检查")
                 result["roles"].append(dict(key=k,name=label,duty=duty,custom=k in b.agents.members,
-                    selected=k==b.agents.current,model=model.get("model","沿用会话设置"),effort=model.get("effort",""),
+                    selected=not b.projects.active and k==b.agents.current,model=model.get("model","沿用会话设置"),effort=model.get("effort",""),
                     bound=bool(sid),owner=owner,ownerLabel=OWNER[owner],activity=phase,status=status))
             result.update(phase=b.phase,running=bool(b.run_id),managing=b.managing,
                           handoff=self.handoff[0] if self.handoff else "",
@@ -163,7 +166,7 @@ class Console:
                 route=list(row["route"])
                 if row["states"]["gate"]!="idle" and "gate" not in route:
                     route.insert(-1,"gate")
-                result["task"]=dict(number=row["number"],mode=row["mode"],source=row["source"],desktop=row.get("desktop",False),
+                result["task"]=dict(number=row["number"],mode=row["mode"],source=row["source"],project=row.get("project",""),desktop=row.get("desktop",False),
                     clock=row["clock"],nodes=[dict(name=labels[k],state=row["states"][k],
                     label=STATES[row["states"][k]]) for k in route],
                     events=[[t,labels[k],m] for t,k,m in row["events"][-30:]],cards=row["cards"])
