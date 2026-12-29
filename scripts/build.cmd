@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.." || exit /b 1
 if not exist .venv\Scripts\python.exe (
   uv venv --python 3.12 .venv || exit /b 1
 )

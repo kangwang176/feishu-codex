@@ -1,12 +1,12 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0.." || exit /b 1
 set "PATH=%PATH%;%USERPROFILE%\.local\bin;%LOCALAPPDATA%\Programs\OpenAI\Codex\bin;%APPDATA%\npm;%LOCALAPPDATA%\Microsoft\WinGet\Links"
 where uv.exe >nul 2>&1
 if errorlevel 1 (
   echo Installing uv with WinGet...
   winget install --exact --id astral-sh.uv --source winget || exit /b 1
 )
-where uv.exe >nul 2>&1 || (echo Restart your terminal and retry install.cmd & exit /b 1)
+where uv.exe >nul 2>&1 || (echo Restart your terminal and retry scripts\install.cmd & exit /b 1)
 if not exist .venv\Scripts\python.exe (
   uv venv --python 3.12 .venv || exit /b 1
 )

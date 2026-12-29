@@ -4,7 +4,9 @@
 
 在飞书私聊机器人，让自己的 Windows 电脑运行 Codex。可以和一个会话续聊，也可以让多个角色分工、独立复核，再把结果发回飞书。电脑需要开机、联网且不休眠。无需 tmux、公网服务器、独立 API Key 或 Sub2API。
 
-[第一次使用](#第一次使用) · [本机网页控制台](#本机网页控制台) · [三人报销教程](docs/expense.md) · [双轮验收记录](docs/acceptance-4.1-alpha2.md) · [常见问题](#常见问题)
+[下载 Windows 发布版](https://github.com/kangwang176/feishu-codex/releases) · [第一次使用](#第一次使用) · [本机网页控制台](#本机网页控制台) · [三人报销教程](docs/expense.md) · [双轮验收记录](docs/acceptance-4.1-alpha2.md) · [常见问题](#常见问题)
+
+**版本提示**　本文介绍 `main` 分支的 4.1 Alpha 2。下载前请核对发布页上的版本号。若尚无对应版本，想体验本文功能可按[源码安装步骤](#source-install)打包。
 
 **先选工作方式**　Windows 后台负责连接飞书和 Codex。网页用来配置、发起任务和查看进度，关闭标签页后仍可在飞书继续工作。
 
@@ -253,7 +255,7 @@ Windows Codex 显示空闲只说明当前没有生成。已加载的会话可能
 ## 第一次使用
 
 1. 在电脑上登录 [Codex CLI](https://developers.openai.com/codex/cli/)。确认 `codex login status` 显示已登录。如果没有 CLI，请让 Codex 按下方说明安装。
-2. 要体验本文的 4.1 Alpha 2，在 [GitHub 仓库](https://github.com/kangwang176/feishu-codex) 选择 `main`，点 **Code → Download ZIP**，解压后按下方第 1 节构建。如果 [Releases](https://github.com/kangwang176/feishu-codex/releases) 已提供对应版本的 **FeishuCodex.exe** 和 SHA-256，也可下载并核对校验值后使用。Windows x64 程序未签名，自带 Python 和飞书 SDK。
+2. 在 [GitHub Releases](https://github.com/kangwang176/feishu-codex/releases) 选择所需版本，展开 **Assets**，下载 **FeishuCodex.exe** 并核对发布页提供的 SHA-256。Windows x64 程序未签名，自带 Python 和飞书 SDK。若没有对应版本或校验值，请按[源码安装步骤](#source-install)自行构建。
 3. 如有旧版正在运行，等任务结束后在「连接与设置」退出后台。双击新版 EXE，按[本机网页控制台](#本机网页控制台)的说明授权浏览器。首次使用可扫码创建机器人，或按下表手动配置。已发布并配置好同一应用的用户无需重复创建、订阅或发布。
 
 | 本机网页 | 你要做什么 | 完成标志 |
@@ -276,31 +278,34 @@ Windows Codex 显示空闲只说明当前没有生成。已加载的会话可能
 
 将仓库或解压后的源码目录交给 Codex，发送以下提示。
 
-> 请读 README.md 和 AGENTS.md，帮我在 Windows 上安装并检查 Codex CLI，优先使用 GitHub Releases 中与本文版本匹配的 FeishuCodex.exe 并核对校验值。没有可用安装包时用 build.cmd 在本机打包。打开本机网页控制台，带我配置自己的飞书应用，完成首次私聊和退出重启后的续聊验证。凭据由我本人输入，不要查看、复制或记录。不要修改其他机器人。
+> 请读 README.md 和 AGENTS.md，帮我在 Windows 上安装并检查 Codex CLI，优先使用 GitHub Releases 中与本文版本匹配的 FeishuCodex.exe 并核对校验值。没有可用安装包时，在仓库根目录依次运行 `.\scripts\install.cmd` 和 `.\scripts\build.cmd`。打开本机网页控制台，带我配置自己的飞书应用，完成首次私聊和退出重启后的续聊验证。凭据由我本人输入，不要查看、复制或记录。不要修改其他机器人。
+
+<a name="source-install"></a>
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
-根目录保留三个 Windows 入口。`install.cmd` 安装并检查环境，`build.cmd` 测试并打包 EXE，`start.cmd` 供终端交互运行。使用 EXE 时无需运行 `start.cmd`。
+在 [GitHub 仓库](https://github.com/kangwang176/feishu-codex) 选择 `main`，点 **Code → Download ZIP**，解压后打开含有 `README.md` 和 `scripts` 的文件夹。
 
 | 目录 | 内容 |
 | --- | --- |
 | [feishu_codex/](feishu_codex/) | Python 应用包，包括飞书机器人、Windows 后台、Codex 会话和协作逻辑 |
+| [scripts/](scripts/) | Windows 环境检查、打包和终端启动脚本 |
 | [tests/](tests/) | Python 单元测试、网页交互测试和案例试算 |
 | [web/](web/) | 本机控制台的 HTML、CSS 和 JavaScript |
 | [assets/](assets/) | 应用图标、原图和图标生成脚本 |
 | [docs/](docs/) | 教程、示例、截图和验收记录 |
 
-在包含 `install.cmd` 的源码目录打开 PowerShell。逐条执行以下命令，前一步成功后再继续。如果正在运行同一输出目录中的旧版 EXE，请先在网页「连接与设置」退出后台，避免打包时文件被占用。
+在仓库根目录打开 PowerShell。先安装并检查环境，再打包和自检。逐条执行，前一步成功后再继续。如果正在运行同一输出目录中的旧版 EXE，请先在网页「连接与设置」退出后台，避免打包时文件被占用。
 
 ```powershell
-.\install.cmd
-.\build.cmd
+.\scripts\install.cmd
+.\scripts\build.cmd
 $exe = '.\dist\v4.1-alpha2\FeishuCodex.exe'
 $check = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 $check.ExitCode
 ```
 
-`build.cmd` 会先运行自动化测试和源码自检。上面的 EXE 离线自检退出码为 `0` 表示通过，飞书连通性还需按第 4 节验证。双击默认生成的 `dist\v4.1-alpha2\FeishuCodex.exe` 打开网页。开发测试使用 Codex CLI 0.177.3。
+`.\scripts\build.cmd` 会先运行自动化测试和源码自检。上面的 EXE 离线自检退出码为 `0` 表示通过，飞书连通性还需按第 4 节验证。双击默认生成的 `dist\v4.1-alpha2\FeishuCodex.exe` 打开网页。开发测试使用 Codex CLI 0.177.3。
 
 脚本会查找 uv，缺失时尝试用 WinGet 安装。随后建立独立 Python 3.12 环境，安装飞书 SDK，检查 Codex 版本、登录和 SDK。看到 `OK: Codex CLI + login + Feishu SDK` 即通过。若没有 WinGet，可先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，重开终端后重试。
 
@@ -346,7 +351,7 @@ node .\tests\test_office_drill.cjs
 
 ## 3 · 先启动本机，再保存长连接
 
-1. 打开「凭证与基础信息」。使用 EXE 时直接点「连接飞书」，等到「手机配对」页面，跳至本节第 3 步。仅脚本用户在自己电脑上双击 `start.cmd`，或在交互式 PowerShell 运行 `.\start.cmd`。它会复查环境。
+1. 打开「凭证与基础信息」。使用 EXE 时直接点「连接飞书」，等到「手机配对」页面，跳至本节第 3 步。仅使用终端版时，在仓库根目录的交互式 PowerShell 运行 `.\scripts\start.cmd`。它会自动复查环境，请勿与 EXE 同时运行。
 2. 依次输入该应用的 App ID 和 App Secret，每次按回车。密钥输入不回显。不要将密钥发给 Codex、写进源码或发截图。终端出现一次性配对码后，继续等到 `Feishu connected`。仅有配对码还不能证明已连接。
 3. 保持后台运行，在「事件与回调 → 事件配置」选择「使用长连接接收事件」并保存。点击「添加事件」，搜索「接收消息」或 `im.message.receive_v1`，勾选并确认。无需填写公网 URL。
 4. 在「事件与回调 → 回调配置」选择长连接并保存，添加「卡片回传交互」`card.action.trigger`。事件与回调要分别配置。

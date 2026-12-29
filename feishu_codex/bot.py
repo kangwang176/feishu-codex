@@ -161,7 +161,7 @@ if __name__ == "__main__":
         check("--smoke" in sys.argv)
         sys.exit(0)
     if not sys.stdin.isatty():
-        raise SystemExit("Please run start.cmd in an interactive terminal.")
+        raise SystemExit("Please run scripts/start.cmd in an interactive terminal.")
     register_project()
     app = input("App ID: ").strip()
     secret = getpass.getpass("App Secret (hidden): ").strip()
