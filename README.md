@@ -4,7 +4,14 @@
 
 一个飞书机器人就能接收问题、返回答案，也能请另一个会话复核。电脑要保持开机、联网且不休眠。日常使用可以关掉网页，后台会继续工作。无需公网服务器或单独的 API Key。
 
-**Windows x64 · 5.0 Alpha 1 开发版**　[第一次使用](#第一次使用) · [已有机器人，另建一个](#trial) · [让 Codex 帮忙安装](#assisted) · [飞书速查](#飞书速查) · [完整手册](docs/manual.md)
+**Windows x64 · [5.0 Alpha 1 预览版](https://github.com/kangwang176/feishu-codex/releases/tag/v5.0.0-alpha.1)**　[第一次使用](#第一次使用) · [已有机器人，另建一个](#trial) · [让 Codex 帮忙安装](#assisted) · [飞书速查](#飞书速查) · [完整手册](docs/manual.md)
+
+| 选一个程序下载 | 适合谁 |
+| --- | --- |
+| [下载 FeishuCodex.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.1/FeishuCodex.exe) | 第一次安装，或希望沿用原机器人 |
+| [下载 FeishuCodex-Trial.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.1/FeishuCodex-Trial.exe) | 保留旧绑定，另建试用机器人。请保留这个文件名，按[第 2 步](#trial)切换 |
+
+两个程序尚未签名，内容相同，通过文件名区分配置。[下载 SHA-256 校验文件](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.1/SHA256SUMS.txt)。下载后在文件所在目录打开 PowerShell，运行 `Get-FileHash .\FeishuCodex*.exe`，与校验文件核对后再启动。
 
 > `main` 新增独立试用配置和实验性的 Codex 原生协作。原固定角色版保存在 [legacy 分支](https://github.com/kangwang176/feishu-codex/tree/legacy)。GitHub 标记的 Latest 可能是更早的版本，使用前请核对版本号。
 
@@ -36,7 +43,7 @@
 | --- | --- |
 | 第一次安装 | 双击 `FeishuCodex.exe`。默认使用正式配置。 |
 | 已有机器人，只想升级 | 等旧任务结束，在旧网页「连接与设置 → 退出后台」，再双击新版 EXE。原绑定会自动恢复，无需扫码。 |
-| **已有机器人，想从头建一个新机器人** | 先在旧网页「连接与设置 → 退出后台」。在新版 EXE 所在文件夹复制一份程序，将副本命名为 `FeishuCodex-Trial.exe`，双击副本。也可在该文件夹运行 `.\FeishuCodex.exe --trial`。 |
+| **已有机器人，想从头建一个新机器人** | 先在旧网页「连接与设置 → 退出后台」。双击上方下载的 `FeishuCodex-Trial.exe`。如果只有普通版，可在它所在的文件夹运行 `.\FeishuCodex.exe --trial`。 |
 
 **试用配置**与原配置一次只能运行一个。关闭标签页不会退出后台。旧网页已关时双击旧 EXE 重新打开。不要点「清除凭据并解除绑定」。文件扩展名隐藏时请先在资源管理器「查看 → 显示」打开文件扩展名。
 
