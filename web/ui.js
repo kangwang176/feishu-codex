@@ -21,10 +21,11 @@ const storageKey="feishu-codex.browser.v1";
 let restarting=false,wasPending=false,devicesKey="";
 function credential(){return localStorage.getItem(storageKey)||""}
 async function api(action,data={}){
+ if(["submit","project","thread","history","projects","select-project"].includes(action))data.projectToken=state?.projectToken;
  const headers={"Content-Type":"application/json"};
  const token=credential();
  if(token)headers.Authorization="Bearer "+token;
- const res=await fetch("/api/"+action,{method:"POST",credentials:"omit",redirect:"error",headers,body:JSON.stringify(data),signal:AbortSignal.timeout(action==="history"?70000:12000)});
+ const res=await fetch("/api/"+action,{method:"POST",credentials:"omit",redirect:"error",headers,body:JSON.stringify(data),signal:AbortSignal.timeout(["history","projects","select-project"].includes(action)?70000:12000)});
  const value=await res.json();
  if(!res.ok)throw Object.assign(Error(value.error||"请求失败。"),{status:res.status});
  return value;
@@ -36,6 +37,8 @@ function gate(online,code){
  $("pinCode").textContent="";$("pinCode").hidden=true;
  $("qr").removeAttribute("src");$("qr").hidden=true;
  state=null;
+ $("projectName").textContent="Feishu Codex";
+ $("pickProject").hidden=$("feishuScope").hidden=true;
  document.querySelector("nav").hidden=$("notice").hidden=true;
  if(page!=="access")show("access");
  $("connection").textContent=online?"后台在线":restarting?"后台重启中":"后台不可达";
@@ -162,11 +165,63 @@ function list(id,rows){
  const row=el("div","","event");row.append(el("time",at),el("b",who),el("span",text));return row
  }):[el("p","暂无记录")]));
 }
+let picking=false,items=[];
+function renderPicker(s){
+ $("pickProject").hidden=$("picker").hidden=!s.paired;
+ $("projectIntro").hidden=!s.paired||s.projectChosen!==false;
+ $("projectName").textContent=s.project||"feishu-codex";
+ $("selection").textContent="飞书 · "+(s.feishuProject||s.project)+"　网页专用项目 · "+s.project;
+ if(s.projectSuggestion&&!$("workspaceName").dataset.edited)$("workspaceName").value=s.projectSuggestion;
+ for(const id of ["listProjects","selectExisting","createProject","useDefault"])
+  $(id).disabled=!!(picking||s.running||s.managing||s.handoff||!s.paired);
+}
+$("workspaceName").oninput=()=>{$("workspaceName").dataset.edited="yes"};
+$("chooseFirst").onclick=$("pickProject").onclick=()=>{show("settings");$("picker").scrollIntoView?.({block:"start"})};
+$("existing").onchange=()=>{$("chosenPath").textContent=items[$("existing").selectedIndex]?.folder||""};
+async function pick(key){
+ if(picking||!state?.paired)return;
+ const name=$("workspaceName").value.trim(),item=items[$("existing").selectedIndex];
+ if(key==="create"&&!name){$("workspaceName").focus();$("pickerNote").textContent="请填写项目名，可以用机器人名称。";return}
+ if(key==="existing"&&!item)return;
+ if(key!=="list"){
+  const target=key==="create"?"新建专用项目「"+name+"」并切换飞书和网页？":key==="default"?"飞书和网页都使用默认项目 feishu-codex？":
+   (item.dedicated?"飞书和网页一起切换到专用项目":"仅飞书切换到桌面项目")+"「"+item.name+"」？\n"+item.folder;
+  if(!confirm(target+"\n原会话和文件保留，当前任务视图将重置。"))return;
+ }
+ picking=true;renderPicker(state);
+ $("pickerNote").textContent="正在核对本机项目…";
+ try{
+  if(key==="list"){
+   const token=state.projectToken,result=await api("projects");
+   if(token!==state?.projectToken)return;
+   items=result.items;
+   $("existing").replaceChildren(...items.map(p=>new Option((p.dedicated?"专用 · ":"桌面 · ")+p.name+" · "+p.token,p.token)));
+   $("choices").hidden=!items.length;$("existing").onchange();
+   $("pickerNote").textContent=items.length?"核对目录后再切换。":"未找到其他本机单目录项目。";
+  }else{
+   const result=await api("select-project",{key:key==="existing"?item.token:key,name:key==="create"?name:undefined,confirmed:true});
+   await refresh();$("pickerNote").textContent=result.text;
+  }
+ }catch(e){$("pickerNote").textContent=e.message}
+ finally{picking=false;if(state)renderPicker(state)}
+}
+for(const [id,key] of Object.entries({listProjects:"list",selectExisting:"existing",createProject:"create",useDefault:"default"}))$(id).onclick=()=>pick(key);
 function render(s){
+ const pairedNow=state?.pairing&&s.paired;
+ if(state&&state.projectToken!==s.projectToken){
+  reading++;roster="";items=[];$("choices").hidden=true;
+  $("messages").replaceChildren();$("existing").replaceChildren();$("chosenPath").textContent=$("pickerNote").textContent="";
+  $("diagnosis").hidden=true;$("answerBody").textContent="";
+  $("role").value=$("reader").value="";delete $("role").dataset.keys;delete $("reader").dataset.keys;
+  mode="single";$("transport").value="direct";
+  if($("prompt").value)warn("项目已切换。发送草稿前，请重新核对项目和收件角色。");
+ }
  state=s;
+ renderPicker(s);
  $("trialNotice").hidden=!s.trial;
  $("clock").textContent="更新于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
  settings(s);
+ if(pairedNow&&page==="settings")$("picker").scrollIntoView?.({block:"start"});
  $("dot").className="up";
  $("connection").textContent="后台在线";
  $("phase").textContent=s.running?(s.task?.nodes.some(n=>n.state==="busy")?"等待会话":"进行中"):s.phase||(s.configured?"等待连接":"待配对");
@@ -175,7 +230,7 @@ function render(s){
  $("folder").textContent=s.folder;
  $("feishuScope").hidden=!s.feishuProject;
  $("firstReview").hidden=!s.paired||!!s.feishuProject;
- $("feishuScope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定")+"。网页工作台和聊天记录仍使用 feishu-codex。飞书发 /use default 可返回。":"";
+ $("feishuScope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定，请在飞书发 /sessions")+"。网页工作台和聊天记录仍使用 "+s.project+"。":"";
  $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
  $("tray").checked=!!s.tray;$("tray").disabled=s.tray==null;

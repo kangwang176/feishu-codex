@@ -2,6 +2,7 @@
 import json
 import errno
 import os
+import re
 import socket
 import subprocess
 from feishu_codex import RESOURCE_ROOT
@@ -14,7 +15,8 @@ from pathlib import Path
 
 from feishu_codex.pipeline import STATES, node_info
 from feishu_codex.desktop_queue import activity, local_projects, owner_kind
-from feishu_codex.server import MissingRecord
+from feishu_codex.server import MissingRecord, WrongProject
+from feishu_codex.project import validate_name
 
 PORT=19510
 FILES={"/":("web/index.html","text/html; charset=utf-8"),
@@ -75,7 +77,7 @@ class ActivityMonitor:
                     with self.lock:
                         self.wake.clear()
                         b,ids=self.request
-                        if self.closed or b is not bridge:
+                        if self.closed or b is not bridge or reader.folder!=bridge.folder:
                             return
                     projects=local_projects(reader)
                     result={}
@@ -137,6 +139,8 @@ class Console:
         if not b:
             return result
         with b.lock:
+            result.update(project=b.folder.name,folder=str(b.folder),projectToken=b.project_token,
+                          projectSuggestion=b.suggestion,projectChosen=bool(b.projects.active or "dedicated" in b.projects.data))
             if b.projects.active:
                 result["feishuProject"]=b.projects.title
                 result["feishuRoles"]=list(b.projects.roles.values())
@@ -194,6 +198,38 @@ class Console:
                     return
             time.sleep(.4)
 
+    @staticmethod
+    def check_selection(b,data):
+        if b.project_token!=data.get("projectToken"):
+            raise ValueError("项目已变化，请刷新后核对目标项目。")
+
+    def picker(self,b,path,data):
+        with b.lock:
+            self.check_selection(b,data)
+            if b.managing or b.run_id or self.handoff:
+                raise ValueError("请等当前任务或交接结束再选择项目。")
+            b.managing=True
+        try:
+            if path=="/api/projects":
+                with b.lookup(picker=True) as reader:
+                    return {"items":[dict(name=p["name"],token=p["token"],folder=p["folder"],
+                                          dedicated=p["dedicated"]) for p in b.projects.choices(reader)]}
+            if data.get("confirmed") is not True:
+                raise ValueError("请确认项目选择。")
+            key=data.get("key")
+            if key=="create":
+                text="/newproject "+validate_name(data.get("name"))
+            elif isinstance(key,str) and re.fullmatch("default|P[0-9a-f]{10}",key):
+                text="/use "+key
+            else:
+                raise ValueError("请选择列表中的项目。")
+            return {"text":b.change_project(text)}
+        except (WrongProject,MissingRecord,OSError):
+            raise ValueError("项目或目录无法核实，未切换。请刷新列表或选择默认项目。") from None
+        finally:
+            with b.lock:
+                b.managing=False
+
     def handle(self,path,data):
         b=self.bot.bridge
         if path=="/api/state":
@@ -234,16 +270,19 @@ class Console:
             if self.trial:
                 raise ValueError("试用配置不修改 Windows 登录启动项。")
             return {"startup":startup(data["enable"])}
+        if path in ("/api/projects","/api/select-project"):
+            return self.picker(b,path,data)
         if path=="/api/project":
-            folder=self.bot.ensure_project()
-            if folder!=self.bot.work:
-                raise ValueError("项目路径已变更。")
+            with b.lock:
+                self.check_selection(b,data)
+                folder=b.check_workspace()
             subprocess.Popen([self.bot.codex_path(),"app",str(folder)],cwd=folder,
                              creationflags=subprocess.CREATE_NO_WINDOW)
             return {}
         if path=="/api/thread":
             role=data.get("role")
             with b.lock:
+                self.check_selection(b,data)
                 if data.get("cancel") is True:
                     self.handoff=None
                     return {}
@@ -267,8 +306,10 @@ class Console:
             return {}
         role=data.get("role")
         if path=="/api/submit" and isinstance(role,str):
-            return {"number":b.submit_web(data.get("mode"),role,data.get("text"),
-                transport=data.get("transport","direct"),confirmed=data.get("confirmed"),targets=data.get("targets"))}
+            with b.lock:
+                self.check_selection(b,data)
+                return {"number":b.submit_web(data.get("mode"),role,data.get("text"),
+                    transport=data.get("transport","direct"),confirmed=data.get("confirmed"),targets=data.get("targets"))}
         if path in ("/api/history","/api/probe"):
             if not self.slow.acquire(blocking=False):
                 raise ValueError("已有查询正在进行，请稍后再试。")
@@ -276,14 +317,17 @@ class Console:
                 if path=="/api/probe":
                     return {"text":b.live_status()}
                 with b.lock:
+                    self.check_selection(b,data)
                     if not isinstance(role,str) or role not in b.agents.roles or not (sid:=b.sid(role)):
                         raise ValueError("请先选择已绑定的角色。")
                 with b.lookup() as reader:
                     info=reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
-                    if info["id"]!=sid or Path(info["cwd"]).resolve()!=b.folder:
+                    if (info["id"]!=sid or Path(info["cwd"]).resolve()!=reader.folder
+                            or b.projects.dedicated and info.get("projectId")!=b.projects.dedicated):
                         raise ValueError("固定会话目录核对失败。")
                     rows=reader.history(sid,limit=40)
                 with b.lock:
+                    self.check_selection(b,data)
                     if role not in b.agents.roles or b.sid(role)!=sid:
                         raise ValueError("角色绑定已变更。")
                 return {"rows":rows}

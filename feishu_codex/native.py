@@ -65,6 +65,8 @@ class NativeServer(Server):
             cursor = page.get("nextCursor")
             if not cursor:
                 break
+        if self.expected_project:
+            matches &= {self.expected_project}
         if len(matches) > 1 and member:
             rows = self.rpc("thread/list", includedThreadIds=[member], useStateDbOnly=True,
                             currentAccountOnly=True, sourceKinds=[], limit=1)["data"]

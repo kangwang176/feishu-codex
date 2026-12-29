@@ -85,6 +85,15 @@ input[type=text],input[type=password]{display:block;padding:10px 12px;background
 details{margin-top:16px}summary{cursor:pointer;color:var(--blue);margin-bottom:12px}
 #setup .line,#settings .line{margin-top:12px}
 #logs{max-height:350px;overflow:auto}
+#projectName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project{min-width:0}
+#picker{scroll-margin-top:12px}
+#picker .line{flex-wrap:wrap}
+#picker .line>b,#picker label{margin-right:auto}
+#picker small,#pickerNote,#selection{overflow-wrap:anywhere;white-space:pre-wrap}
+#workspaceName,#existing{flex:1;min-width:130px;max-width:100%;width:180px}
+#projectIntro{background:var(--tint)}
+@media(max-width:520px){#clock{display:none}}
 #exit,#unbind{color:#a03424}
 @media(max-width:950px){aside{width:188px;padding:24px 10px}.brand{font-size:15px;gap:7px}main{margin-left:188px;padding-inline:3%}#roster{grid-template-columns:1fr}.metrics{gap:8px}.metrics article{padding:14px}}
 @media(max-width:730px){aside{position:static;width:auto;display:block;padding:16px 10px 10px}.brand{margin-bottom:12px}.foot{position:absolute;right:14px;top:9px;padding:14px 4px;border:0}.foot small{display:none}nav{display:flex;gap:0;justify-content:space-between}nav button{flex-direction:column;font-size:12px;gap:4px;padding:6px}main{margin:0;padding-bottom:28px}header{height:50px}article{padding:16px}.metrics article{font-size:11px;padding:11px 9px}strong{font-size:19px}#phase{font-size:15px;line-height:31px}#modes button{padding:6px 10px}.event{font-size:12px;gap:6px;grid-template-columns:56px 26% 1fr}.line small{max-width:55%}h1{font-size:22px;margin:18px 0 12px}}

@@ -80,6 +80,17 @@ class ConsoleTests(TestCase):
         self.assertEqual(self.request("/api/tray",{"enable":True})[0],200)
         self.panel.set_icon.assert_called_once()
 
+    def test_project_picker_requires_authorized_browser_current_selection_and_confirmation(self):
+        state=json.loads(self.request("/api/state",{})[1])
+        data=dict(projectToken=state["projectToken"],key="default",confirmed=True)
+        for path in ("/api/projects","/api/select-project"):
+            self.assertEqual(self.request(path,data,Authorization="")[0],403)
+            self.assertEqual(self.request(path,dict(data,projectToken="stale"))[0],409)
+        self.assertEqual(self.request("/api/select-project",dict(data,confirmed=False))[0],409)
+        self.assertFalse(self.b.projects.file.exists())
+        self.assertEqual(self.request("/api/select-project",data)[0],200)
+        self.assertTrue(json.loads(self.request("/api/state",{})[1])["projectChosen"])
+
     def test_tray_opt_in_and_idle_exit(self):
         self.panel.set_icon=Mock()
         self.panel.request_exit=Mock()
@@ -157,7 +168,7 @@ class ConsoleTests(TestCase):
 
     def test_refuse_unconfirmed_or_changed_desktop_targets(self):
         for confirmed,targets in ((False,["main"]),(True,["review"]),("yes",["main"])):
-            code,_=self.request("/api/submit",dict(mode="single",role="main",text="hi",
+            code,_=self.request("/api/submit",dict(mode="single",role="main",text="hi",projectToken=self.b.project_token,
                     transport="desktop",confirmed=confirmed,targets=targets))
             self.assertEqual(code,409)
         self.assertFalse(self.b.run_id)
@@ -182,7 +193,7 @@ class ConsoleTests(TestCase):
     def test_feishu_busy_and_stale_stop(self):
         self.b.run_id="not-public"
         self.b.flow.begin("x")
-        self.assertEqual(self.request("/api/submit",dict(mode="team",role="",text="test"))[0],409)
+        self.assertEqual(self.request("/api/submit",dict(mode="team",role="",text="test",projectToken=self.b.project_token))[0],409)
         self.assertEqual(self.request("/api/stop",dict(number=0))[0],409)
         self.assertFalse(self.b.stopped.is_set())
         self.assertEqual(self.request("/api/stop",dict(number=1))[0],200)
@@ -208,7 +219,7 @@ class ConsoleTests(TestCase):
         self.b.state("review").unlink()
         for mode,key,text in [("single","../","hi"),("team","","hi"),("single","main"," "),
                               ("pair","review","hi"),("run","main","hi")]:
-            self.assertEqual(self.request("/api/submit",dict(mode=mode,role=key,text=text))[0],409)
+            self.assertEqual(self.request("/api/submit",dict(mode=mode,role=key,text=text,projectToken=self.b.project_token))[0],409)
         self.assertFalse(self.b.run_id)
 
     def test_recent_turns_stay_in_order(self):

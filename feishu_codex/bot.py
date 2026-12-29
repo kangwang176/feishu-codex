@@ -6,7 +6,7 @@ from lark_oapi.core.token.manager import TokenManager
 from lark_oapi.core.exception import ObtainAccessTokenException
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
-from feishu_codex.project import ensure_project, project_folder
+from feishu_codex.project import ensure_project, project_folder, validate_name
 
 root = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
 work = project_folder()
@@ -63,6 +63,7 @@ from feishu_codex.bridge import Bridge, feedback
 from feishu_codex.shortcuts import WELCOME
 from feishu_codex.server import Server
 bridge = None
+client = None
 
 def on_card(data):
     try:
@@ -102,9 +103,26 @@ def receive(data):
         seen.add(m.message_id)
         jobs.put((uid, m.message_id, json.loads(m.content)["text"].strip()))
 
+def suggest_project(target):
+    # A display name is only a suggestion. Never let remote metadata create a path.
+    try:
+        import asyncio
+        from lark_oapi.channel.bot_identity import fetch_bot_identity
+        identity=asyncio.run(fetch_bot_identity(client.config))
+        if identity and identity.app_id==app:
+            target.suggestion=validate_name(identity.name)
+    except Exception:
+        pass
+
+def paired_bridge(owner):
+    target=Bridge(sys.modules[__name__],owner)
+    if client is not None:
+        threading.Thread(target=suggest_project,args=(target,),daemon=True).start()
+    return target
+
 def worker(owner=None, bind=None):
     global bridge
-    bridge = Bridge(sys.modules[__name__],owner) if owner else None
+    bridge = paired_bridge(owner) if owner else None
     while True:
         uid, mid, text = jobs.get()
         try:
@@ -116,9 +134,9 @@ def worker(owner=None, bind=None):
                         notify("save_error")
                         continue
                 owner = uid
-                bridge = Bridge(sys.modules[__name__],uid)
+                bridge = paired_bridge(uid)
                 notify("paired")
-                reply(mid, WELCOME)
+                reply(mid, WELCOME.replace("配对成功。","配对成功。当前项目 · "+bridge.projects.title+"\n",1))
             elif owner == uid and text and text != pin:
                 bridge.submit(mid,text)
         except ObtainAccessTokenException as err:

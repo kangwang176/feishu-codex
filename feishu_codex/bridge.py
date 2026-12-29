@@ -1,6 +1,7 @@
 """Feishu controls for an owner-bound project."""
 from pathlib import Path
 from contextlib import contextmanager
+from copy import copy
 import json, threading, secrets, uuid, time
 from feishu_codex import live
 from feishu_codex.desktop_queue import DesktopQueue, desktop_owner
@@ -10,7 +11,7 @@ from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
                                CreatePinRequest, CreatePinRequestBody, Emoji,
                                CreateMessageReactionRequest, CreateMessageReactionRequestBody)
 from feishu_codex.server import Server, WriterBusy, WrongProject, MissingRecord, writer_status
-from feishu_codex.project import ensure_project
+from feishu_codex.project import ensure_project, checked_folder, validate_name
 from feishu_codex.pipeline import Pipeline, node_info
 from feishu_codex.agents import Agents, FIXED
 from feishu_codex.projects import Projects, code
@@ -18,7 +19,7 @@ from feishu_codex.exchange import collaborate, InvalidCard
 from feishu_codex.model_menu import ModelMenu
 from feishu_codex.flow_card import FlowCard
 from feishu_codex.receipts import Receipts, permission_status
-from feishu_codex.shortcuts import expand, guide
+from feishu_codex.shortcuts import expand, guide, project_menu
 from feishu_codex.native import NativeServer, NativeUnavailable
 
 HELP = """Feishu Codex · 使用说明
@@ -40,6 +41,7 @@ HELP = """Feishu Codex · 使用说明
 /topology  横向协作图
 /status  当前任务和模型
 /sessions  检查各角色的会话占用
+选择项目  查看三种用法，发「新建项目：机器人名称」创建独立项目
 /projects  列出本机项目，/use 项目名 切换
 /sessions 关键词  在其他项目查会话，/bind 主会话 S编号
 /unlink 角色名  解除外部绑定，/use default 回专用项目
@@ -91,15 +93,15 @@ class Bridge:
         self.start_lock=threading.Lock()
         self.probe_lock=threading.Lock()
         self.prefix=bot.root/(".session-"+uuid.uuid5(uuid.NAMESPACE_URL,bot.app+owner).hex)
-        self.agents=Agents(self.prefix)
         self.projects=Projects(self.prefix)
+        self.project_token=secrets.token_urlsafe(16)
+        self.suggestion=""
         self.receipts=Receipts(bot.root/(self.prefix.name+".receipt.json"))
         self.receipt_check=threading.Lock()
         self.wait_choice=None
         self.switched_to=None
         self.managing=False
-        self.models=ModelMenu(bot.root/(self.prefix.name+".models.json"),self.agents.roles)
-        self.folder=bot.work
+        self.prefix,self.folder,self.agents,self.models=self.workspace_state(self.projects)
         self.server=None
         self.phase="空闲"
         self.run_id=""
@@ -109,6 +111,50 @@ class Bridge:
         self.topology=FlowCard(self)
         self.guide_id=None
         self.web_answer=None
+
+    def workspace_state(self,projects):
+        prefix,folder=projects.prefix,self.bot.work
+        if projects.dedicated:
+            prefix=Path(str(prefix)+"-project-"+uuid.uuid5(uuid.NAMESPACE_URL,projects.dedicated).hex)
+            folder=folder.parent/validate_name(projects.workspace["name"])
+        agents=Agents(prefix)
+        return prefix,folder,agents,ModelMenu(Path(str(prefix)+".models.json"),agents.roles)
+
+    def check_workspace(self):
+        if self.projects.dedicated:
+            if (checked_folder(self.folder)!=Path(self.projects.workspace["folder"])
+                    or self.folder.parent!=ensure_project().parent):
+                raise WrongProject()
+        elif ensure_project()!=self.folder:
+            raise WrongProject()
+        return self.folder
+
+    def select_workspace(self,data,reader):
+        # Prepare all role state before replacing either the durable selection or the live one.
+        choice=copy(self.projects)
+        choice.data=data
+        state=self.workspace_state(choice)
+        if choice.dedicated:
+            if checked_folder(state[1])!=Path(choice.workspace["folder"]):
+                raise WrongProject()
+            choice.verify_workspace(reader)
+        with self.lock:
+            if self.run_id or self.server or not self.managing:
+                raise ValueError("请等当前任务结束再切换项目。")
+            choice.save(data)
+            changed=(choice.active,choice.dedicated)!=(self.projects.active,self.projects.dedicated)
+            self.projects=choice
+            if changed:
+                self.prefix,self.folder,self.agents,self.models=state
+                self.project_token=secrets.token_urlsafe(16)
+                self.topology.token=""
+                self.flow.reset()
+                self.web_answer=None
+                self.phase="空闲"
+            if choice.active:
+                return ("已切换 · "+choice.describe()+"\n仅飞书使用桌面队列。网页仍使用 "+self.folder.name+
+                        "。发「选择项目」可切换。")
+            return "已选择专用项目 · "+choice.title+"。飞书和网页均使用此项目。发「帮助」查看当前团队。"
 
     def state(self,role="main"):
         if role not in FIXED:
@@ -125,21 +171,26 @@ class Bridge:
 
     def engine(self):
         with self.start_lock:
-            if ensure_project()!=self.folder:
-                raise WrongProject()
+            self.check_workspace()
             if not self.server or self.server.proc.poll() is not None:
                 self.server=Server(self.bot.codex_path(),self.folder)
+                self.projects.verify_workspace(self.server)
             if not self.server.project_id:
                 self.server.register_project(self.sid() or self.sid("review"))
             return self.server
 
     @contextmanager
-    def lookup(self):
+    def lookup(self,*,picker=False):
         # A history or model query must not keep any writer alive.
-        if ensure_project()!=self.folder:
-            raise WrongProject()
-        reader=Server(self.bot.codex_path(),self.folder)
+        with self.lock:
+            folder=ensure_project() if picker else self.check_workspace()
+            if picker and folder!=self.bot.work:
+                raise WrongProject()
+            projects=self.projects
+        reader=Server(self.bot.codex_path(),folder)
         try:
+            if not picker:
+                projects.verify_workspace(reader)
             yield reader
         finally:
             reader.close()
@@ -248,8 +299,7 @@ class Bridge:
         if not self.probe_lock.acquire(blocking=False):
             return "正在检查共享服务，请稍后再试。"
         try:
-            if ensure_project()!=self.folder:
-                return "固定项目目录不符，已取消检查。"
+            self.check_workspace()
             roles,bindings,states=self.binding_status()
             loaded=live.probe(self.bot.codex_path(),self.folder,bindings)
             for role in bindings:
@@ -371,7 +421,10 @@ class Bridge:
             return P2CardActionTriggerResponse({"card":{"type":"raw","data":result}})
         if "menu" in val:
             try:
-                result=self.models.click(val,card)
+                with self.lock:
+                    if self.managing or self.projects.active:
+                        return feedback("请回到专用项目，空闲时重新发送 /model")
+                    result=self.models.click(val,card)
             except ValueError as err:
                 return feedback(str(err))
             except OSError:
@@ -471,6 +524,9 @@ class Bridge:
             self.bot.reply(mid,str(err))
         except Exception:
             self.bot.reply(mid,"读取模型或保存配置失败，请检查 Codex 登录与本地目录权限。")
+        finally:
+            with self.lock:
+                self.managing=False
 
     def manage(self,mid,text):
         try:
@@ -494,18 +550,16 @@ class Bridge:
                     self.managing=False
         self.bot.reply(mid,result)
 
+    def change_project(self,text):
+        cmd=text.split()[0]
+        if text in ("/use default","/use feishu-codex") or cmd in ("/switch","/unlink"):
+            return self.projects.command(None,text,lambda data:self.select_workspace(data,None))
+        with self.lookup(picker=cmd in ("/projects","/use","/newproject")) as reader:
+            return self.projects.command(reader,text,lambda data:self.select_workspace(data,reader))
+
     def project_command(self,mid,text):
         try:
-            old=self.projects.active
-            if text in ("/use default","/use feishu-codex") or text.split()[0] in ("/switch","/unlink"):
-                result=self.projects.command(None,text)
-            else:
-                with self.lookup() as reader:
-                    result=self.projects.command(reader,text)
-            if self.projects.active!=old:
-                with self.lock:
-                    self.topology.token=""
-                    self.flow.reset()
+            result=self.change_project(text)
         except WrongProject:
             result="项目或会话归属已变化，未更换绑定。发 /projects 重新核对。"
         except ValueError as err:
@@ -524,6 +578,8 @@ class Bridge:
         text,local_reply=expand(text)
         if local_reply:
             return self.bot.reply(mid,local_reply)
+        if text=="选择项目":
+            return self.bot.reply(mid,"当前项目 · "+self.projects.title+"\n"+project_menu(self.suggestion))
         if text in ("帮助","使用说明","菜单"):
             with self.lock:
                 external=bool(self.projects.active)
@@ -531,13 +587,14 @@ class Bridge:
                 help_text=guide(self.projects.title,roster.roles,roster.current,external)
             return self.bot.reply(mid,help_text)
         cmd=text.split(maxsplit=1)[0] if text else ""
-        prefixes=("/new","/archive","/switch","/agents","/team","/bind","/unlink","/use","/projects","/sessions")
+        prefixes=("/new","/newproject","/archive","/switch","/agents","/team","/bind","/unlink","/use","/projects","/sessions")
         if cmd.startswith(prefixes) and cmd not in (*prefixes,"/team!"):
             return self.bot.reply(mid,"指令和名称之间请留空格。例如 /new 研究员 提出方案。未执行任务。")
         with self.lock:
             scoped=self.projects.active
+            token=self.project_token
             managing=self.managing
-            project_cmd=(cmd in ("/projects","/use","/bind","/unlink") or
+            project_cmd=(cmd in ("/projects","/use","/newproject","/bind","/unlink") or
                          (scoped and cmd in ("/sessions","会话状态","/switch")))
             if project_cmd and not managing and not self.run_id:
                 self.managing=True
@@ -566,7 +623,7 @@ class Bridge:
             return self.send_card(mid,card("项目智能体",self.agents.describe()))
         if cmd in ("/new","/switch","/archive"):
             with self.lock:
-                busy=self.managing or bool(self.run_id)
+                busy=self.managing or bool(self.run_id) or token!=self.project_token
                 if not busy:
                     self.managing=True
                     self.stopped.clear()
@@ -575,6 +632,10 @@ class Bridge:
             threading.Thread(target=self.manage,args=(mid,text),daemon=True).start()
             return
         if text and text.split(maxsplit=1)[0] in ("/model","/models","/effort"):
+            with self.lock:
+                if self.managing or token!=self.project_token:
+                    return self.bot.reply(mid,"项目正在切换或已变更。请核对后重新发送。")
+                self.managing=True
             threading.Thread(target=self.configure_models,args=(mid,text),daemon=True).start()
             return
         if text=="置顶说明":
@@ -626,7 +687,7 @@ class Bridge:
         elif cmd.startswith("/") and text!="/card":
             return self.bot.reply(mid,"指令未识别，请检查空格或发送「帮助」。未执行任务。")
         with self.lock:
-            busy=self.managing or bool(self.run_id) or scoped!=self.projects.active
+            busy=self.managing or bool(self.run_id) or token!=self.project_token
             if not busy:
                 if scoped and cmd=="/desktop":
                     required={"team":["main","review"],"duo":["main","review"],"pair":["review",parts[2].split()[0]],
@@ -652,12 +713,12 @@ class Bridge:
         sid=self.sid(role)
         if not sid:
             raise live.HandoffError("当前角色尚未绑定会话，请先用普通消息初始化。")
-        if ensure_project()!=self.folder:
-            raise WrongProject()
+        self.check_workspace()
         with self.start_lock:
             if self.server:
                 raise live.HandoffError("本机服务仍在使用中，未接续。")
             self.server=live.LiveServer(self.bot.codex_path(),self.folder)
+            self.projects.verify_workspace(self.server)
         if role in self.agents.members:
             prompt="你是"+role+"。职责为"+self.agents.members[role]["duty"]+"。\n"+prompt
         def progress(message):
@@ -718,12 +779,14 @@ class Bridge:
         if scope and not text.startswith("/desktop "):
             raise WrongProject()
         if text.startswith("/native "):
-            if web_role or ensure_project()!=self.folder:
+            if web_role:
                 raise WrongProject()
+            self.check_workspace()
             with self.start_lock:
                 if self.server:
                     raise NativeUnavailable()
                 self.server=engine=NativeServer(self.bot.codex_path(),self.folder)
+                self.projects.verify_workspace(engine)
             def report(note):
                 self.phase="原生协作 · "+note
                 self.flow.step("原生调度",note)
@@ -739,21 +802,21 @@ class Bridge:
         desktop=text.startswith("/desktop ")
         if desktop:
             text="/"+text.removeprefix("/desktop ")
-            if ensure_project()!=self.folder:
-                raise WrongProject()
+            self.check_workspace()
             with self.start_lock:
                 if self.server:
                     raise live.HandoffError("本机服务仍在使用中，未投递。")
                 self.server=engine=Server(self.bot.codex_path(),self.folder)
+                self.projects.verify_workspace(engine)
             dispatch=DesktopQueue(engine,self.stopped,scope) if scope else DesktopQueue(engine,self.stopped)
         elif shared:
             text="/"+text.removeprefix("/live ")
-            if ensure_project()!=self.folder:
-                raise WrongProject()
+            self.check_workspace()
             with self.start_lock:
                 if self.server:
                     raise live.HandoffError("本机服务仍在使用中，未接续。")
                 self.server=engine=live.LiveServer(self.bot.codex_path(),self.folder)
+                self.projects.verify_workspace(engine)
         else:
             engine=self.engine()
         duo=text.startswith("/duo ")

@@ -7,7 +7,7 @@
 </head>
 <body>
 <aside>
-<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 5.0 α1</small></div></div>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 5.0 α2</small></div></div>
 <nav hidden>
 <button data-page="home"><i data-icon="home"></i>工作台</button>
 <button data-page="agents"><i data-icon="users"></i>智能体</button>
@@ -18,9 +18,9 @@
 <div class="foot"><span id="dot"></span><b id="connection">正在连接</b><small>仅本机访问 · 127.0.0.1</small></div>
 </aside>
 <main>
-<header><span class="project"><i data-icon="folder"></i>feishu-codex</span><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
+<header><span class="project"><i data-icon="folder"></i><span id="projectName">Feishu Codex</span></span><button id="pickProject" hidden>选择项目</button><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
 <div id="alert" hidden role="alert"></div>
-<article id="trialNotice" hidden><h2>试用配置 · 独立的飞书绑定</h2><p>仍使用本机 Codex 账号和项目。退出后台后打开原来的 FeishuCodex.exe 即可恢复原机器人。</p></article>
+<article id="trialNotice" hidden><h2>试用配置 · 独立的飞书绑定</h2><p>共用本机 Codex 登录和额度。可为试用机器人新建独立项目。退出后台后打开原来的 FeishuCodex.exe 即可恢复原机器人。</p></article>
 <article id="feishuScope" hidden></article>
 <div id="notice" hidden><button id="accessNotice"></button></div>
 <section id="access">
@@ -38,6 +38,7 @@
 </article></section>
 <section id="home" hidden>
 <h1>工作台</h1>
+<article id="projectIntro" hidden><div class="line"><h2>机器人在哪里工作？</h2><button id="chooseFirst" class="primary">选择项目</button></div><p>当前使用默认项目 feishu-codex。可以沿用它、新建独立项目，或接续 Windows Codex 已有会话。</p></article>
 <div class="health"><span>后台在线</span><span id="feishu"></span><span id="codex"></span><span>浏览器已授权</span></div>
 <div class="metrics">
 <article><span>助手任务</span><strong id="phase">—</strong></article>
@@ -78,6 +79,17 @@
 <article><h2>协作交接</h2><div id="cards"></div></article>
 <article><h2>执行记录</h2><div id="events"></div></article></section>
 <section id="settings" hidden><h1>连接与设置</h1>
+<article id="picker" hidden>
+<div class="line"><h2>选择项目</h2><button id="project">在 Codex 打开专用项目</button></div>
+<p id="selection"></p><pre id="folder"></pre>
+<div class="line"><b>使用已有项目</b><button id="listProjects">读取本机项目</button></div>
+<small>选已有桌面项目只切换飞书。随后在飞书发 /sessions，按编号绑定主会话。</small>
+<div class="line" id="choices" hidden><select id="existing" aria-label="已有项目"></select><button id="selectExisting">切换</button></div>
+<small id="chosenPath"></small>
+<div class="line"><label for="workspaceName"><b>新建独立项目</b></label><input id="workspaceName" type="text" autocomplete="off" maxlength="48" placeholder="填写机器人名称"><button id="createProject" class="primary">新建并切换</button></div>
+<small>在 Documents\Codex 下新建同名目录。飞书和网页一起切换，原会话与文件保留。</small>
+<div class="line"><b>默认项目 · feishu-codex</b><button id="useDefault">使用默认项目</button></div>
+<p id="pickerNote" role="status"></p></article>
 <article><h2>飞书机器人</h2>
 <p id="bind"></p><p id="detail"></p>
 <div id="setup" hidden>
@@ -101,7 +113,7 @@
 <div class="line"><label for="tray">在 Windows 右下角显示托盘图标</label><input type="checkbox" id="tray"></div>
 <p>关闭网页后机器人继续运行。双击 FeishuCodex.exe 即可重新打开控制台。</p>
 <div class="line"><small id="exitNote">退出后机器人将离线，保留配对和聊天记录。</small><button id="restart">重启后台</button><button id="exit">退出后台</button></div></article>
-<article><div class="line"><h2>固定项目</h2><button id="project">打开 Codex 项目</button></div><pre id="folder"></pre><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
+<article><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
 <p>只检查本机控制接口与已加载角色，不会启动共享服务或改变会话。</p><pre id="diagnosis" hidden></pre></article>
 <article><h2>运行日志</h2><p>仅显示本次运行最近 100 条状态，不记录消息内容和凭据。</p><pre id="logs"></pre></article>
 </section>

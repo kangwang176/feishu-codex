@@ -153,6 +153,7 @@ class LiveServer(Server):
 
     def check_thread(self, info, sid):
         if (info.get("id") != sid or not info.get("projectId") or info.get("ephemeral")
+                or self.expected_project and info["projectId"]!=self.expected_project
                 or not info.get("cwd") or Path(info["cwd"]).resolve() != self.folder):
             raise WrongProject()
         status = (info.get("status") or {}).get("type")

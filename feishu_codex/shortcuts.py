@@ -2,11 +2,19 @@
 import re
 
 EXAMPLE = "复核：73 人参加培训，每盒 8 份茶点，每盒 56 元。9 盒够吗？最少买几盒，多少钱？"
-WELCOME = ("配对成功。直接发问题，就能和一个助手对话。\n\n"
+def project_menu(suggestion=""):
+    return ("① 选已有项目　发「项目列表」，再发「使用项目：P编号」。桌面项目需另绑会话。\n"
+            "② 新建独立项目　把下面的名字换成机器人名称，单独发这一行\n新建项目："+(suggestion or "feishu-trial")+
+            "\n③ 用默认项目　发「默认项目」回到 feishu-codex。\n"
+            "不会迁移旧会话或文件。也可以在本机网页「连接与设置」中选择。")
+
+
+WELCOME = ("配对成功。发「选择项目」可随时切换。直接提问沿用当前项目。\n\n"+project_menu()+"\n\n"
            "想让两个助手交叉检查？复制下面一行发给我，会使用 Codex 额度。\n"
            + EXAMPLE + "\n\n发「帮助」看当前团队，发「模板」选办公示例。")
 
 ALIASES = {
+    "项目列表": "/projects", "默认项目": "/use default",
     "团队": "/agents", "进度": "/status", "交接": "/cards",
     "协作图": "/topology", "停止任务": "/stop", "全部指令": "/help",
 }
@@ -27,7 +35,7 @@ TEMPLATE_MENU = ("办公模板 · 主会话起草，独立复核检查\n复制�
 
 
 def guide(project, roles, current, external):
-    lines = [f"当前项目 · {project}", "直接提问 → "+roles.get(current, "尚未绑定私聊角色")]
+    lines = [f"当前项目 · {project}", "发「选择项目」切换或新建项目。", "直接提问 → "+roles.get(current, "尚未绑定私聊角色")]
     if external:
         lines.append("当前走桌面队列，每个任务需确认。发 /use default 可回专用项目。")
         missing = [label for key,label in (("main","主会话"),("review","独立复核")) if key not in roles]
@@ -53,6 +61,10 @@ def expand(text):
     # Require an explicit delimiter. “协作有哪些好处？” remains a normal question.
     match = re.fullmatch(r"([^\s:：]+)\s*[:：]\s*(.*)", text, re.S)
     name, body = match.groups() if match else (text, "")
+    if name in ("新建项目","使用项目"):
+        if not body.strip():
+            return "",project_menu()
+        return ("/newproject " if name=="新建项目" else "/use ")+body,None
     if name not in ROUTES and name not in TEMPLATES:
         return text, None
     if not body.strip():

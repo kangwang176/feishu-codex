@@ -1,4 +1,4 @@
-"""Owner-scoped links to existing desktop conversations. Never resume or reassign."""
+"""Owner-scoped workspaces and links to existing desktop conversations."""
 import hashlib
 import json
 import re
@@ -9,6 +9,7 @@ from pathlib import Path
 from feishu_codex.agents import FIXED, LIMIT
 from feishu_codex.server import WrongProject, MissingRecord
 from feishu_codex.pipeline import NODES
+from feishu_codex.project import checked_folder, validate_name
 
 DEFAULT="feishu-codex"
 
@@ -79,6 +80,7 @@ def threads(reader,p,unique,ids=None):
 
 class Projects:
     def __init__(self,prefix):
+        self.prefix=prefix
         self.file=Path(str(prefix)+".projects.json")
         self.data=json.loads(self.file.read_text(encoding="utf8")) if self.file.exists() else dict(active="",teams={})
 
@@ -87,12 +89,71 @@ class Projects:
         return self.data["active"]
 
     @property
+    def dedicated(self):
+        return self.data.get("dedicated","")
+
+    @property
+    def workspace(self):
+        return self.data["owned"][self.dedicated] if self.dedicated else None
+
+    def verify_workspace(self,reader):
+        if not self.dedicated:
+            return
+        item=self.workspace
+        rows=[p for p in pages(reader,"project/list") if p["id"]==self.dedicated]
+        if (len(rows)!=1 or rows[0].get("name")!=item["name"] or len(rows[0]["roots"])!=1
+                or Path(rows[0]["roots"][0]["path"]).resolve(strict=True)!=Path(item["folder"])):
+            raise WrongProject()
+        reader.expected_project=reader.project_id=self.dedicated
+
+    def choices(self,reader):
+        # The picker always uses the bootstrap directory, including during recovery.
+        owned=self.data.get("owned",{})
+        protected={Path(item["folder"]) for item in owned.values()}
+        for pid,p in catalog(reader).items():
+            dedicated=pid in owned
+            if dedicated:
+                if p["folder"]!=owned[pid]["folder"] or p["name"]!=owned[pid]["name"]:
+                    continue
+            elif Path(p["folder"]) in protected:
+                continue
+            yield dict(p,token=code("P",pid),dedicated=dedicated)
+
+    def create(self,reader,name):
+        name=validate_name(name)
+        folder=reader.folder.parent/name
+        if any(p["name"].casefold()==name.casefold() for p in self.data.get("owned",{}).values()):
+            raise ValueError("本机器人已有同名专用项目。请发「项目列表」按编号切回。")
+        for p in pages(reader,"project/list"):
+            if ((p.get("name") or "").casefold()==name.casefold()
+                    or any(Path(r["path"])==folder for r in p["roots"])):
+                raise ValueError("Codex 已登记同名项目或目录。请发「项目列表」选择，或换一个新名字。")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            raise ValueError("同名目录已存在。不会接管或覆盖，请换一个名字。") from None
+        try:
+            folder=checked_folder(folder)
+            entry=reader.create_project(folder)
+        except Exception as err:
+            raise ValueError("已新建目录，但无法确认 Codex 登记结果。原选择保留，请核对目录和项目列表后再试。") from err
+        data=deepcopy(self.data)
+        pid=entry["id"]
+        if pid in data.get("owned",{}) or pid in data["teams"]:
+            raise WrongProject()
+        data.setdefault("owned",{})[pid]=dict(folder=str(folder),name=name)
+        data.update(dedicated=pid,active="")
+        return data
+
+    @property
     def team(self):
         return self.data["teams"][self.active]
 
     @property
     def title(self):
-        return self.team["name"]+" · "+code("P",self.active) if self.active else DEFAULT
+        if self.active:
+            return self.team["name"]+" · "+code("P",self.active)
+        return self.workspace["name"] if self.dedicated else DEFAULT
 
     @property
     def roles(self):
@@ -138,30 +199,33 @@ class Projects:
         if len(found)!=1 or found[0]["id"]!=sid or found[0]["projectId"]!=link["projectId"]:
             raise WrongProject()
 
-    def command(self,reader,text):
+    def command(self,reader,text,select):
         cmd,_,arg=text.partition(" ")
         arg=arg.strip()
         data=deepcopy(self.data)
         if cmd=="/projects":
-            rows=[code("P",p["id"])+" · "+p["name"] for p in catalog(reader).values()]
+            rows=[p["token"]+" · "+p["name"]+("（专用）" if p["dedicated"] else "（桌面）")
+                  for p in self.choices(reader)]
             return "\n".join(["当前 · "+self.title,"default · feishu-codex（专用项目）",*rows,
-                              "发 /use 项目编号 或 /use 唯一项目名。只列其他本机单目录项目。"])
+                              "发「使用项目：P编号」或 /use 唯一项目名。仅列本机单目录项目。"])
+        if cmd=="/newproject":
+            return select(self.create(reader,arg))
         if cmd=="/use":
             if arg in ("default",DEFAULT):
-                data["active"]=""
-                self.save(data)
-                return "已回到 feishu-codex，沿用原团队。"
+                data.update(active="",dedicated="")
+                return select(data)
             if not arg:
                 raise ValueError("用法 /use 项目编号 或 /use 项目名。")
-            projects=catalog(reader)
-            p=pick([(k,p) for p in projects.values() for k in {code("P",p["id"]),p["name"]}],arg)
+            p=pick([(k,p) for p in self.choices(reader) for k in {p["token"],p["name"]}],arg)
+            if p["dedicated"]:
+                data.update(active="",dedicated=p["id"])
+                return select(data)
             item=data["teams"].setdefault(p["id"],dict(folder=p["folder"],links={},current=""))
             if item["folder"]!=p["folder"]:
                 raise WrongProject()
             item["name"]=p["name"]
             data["active"]=p["id"]
-            self.save(data)
-            return "已切换 · "+self.describe()+"\n只接续已绑定的桌面会话。发 /use default 返回原团队。"
+            return select(data)
         if not self.active:
             raise ValueError("专用项目保留原绑定。先用 /projects 和 /use 选择其他项目。")
         team=data["teams"][self.active]

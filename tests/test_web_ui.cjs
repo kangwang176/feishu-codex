@@ -131,4 +131,44 @@ async function firstRobot(){
   console.log("OK: trial setup, creation confirmation, QR, explicit pairing, cleanup");
  }finally{win.close()}
 }
-workspace().then(enrollment).then(firstRobot).catch(e=>{console.error(e);process.exitCode=1});
+async function picker(){
+ const {win,$,tick,state}=fixture();
+ try{
+  const changes=[];
+  Object.assign(state,{running:false,project:"feishu-codex",projectChosen:false,projectToken:"a",projectSuggestion:"feishu-trial"});
+  win.scrollTo=()=>{};win.confirm=()=>false;
+  win.fetch=async(path,opts)=>{
+   const body=JSON.parse(opts.body);
+   let result={authorized:true};
+   if(path==="/api/state")result={...state};
+   if(path==="/api/projects")result={items:[{name:"<img src=x>",token:"P1234567890",folder:"local"}]};
+   if(path==="/api/select-project"){
+    assert.equal(body.projectToken,state.projectToken);assert(body.confirmed);
+    changes.push(body.key);
+    state.projectToken+="b";state.projectChosen=true;
+    if(body.key==="create")state.project=body.name;
+    if(body.key==="default")state.project="feishu-codex";
+    state.feishuProject=body.key.startsWith("P")?"external":"";state.feishuRoles=[];
+    result={text:"已选择"};
+   }
+   return {ok:true,json:async()=>result};
+  };
+  win.eval(fs.readFileSync("web/ui.js","utf8"));await tick();
+  assert(!$("projectIntro").hidden);$("chooseFirst").click();
+  assert(!$("settings").hidden);assert.equal($("workspaceName").value,"feishu-trial");
+  $("createProject").click();await tick();assert.equal(changes.length,0);
+  $("messages").textContent="old";win.confirm=()=>true;
+  $("createProject").click();await tick();
+  assert.equal($("projectName").textContent,"feishu-trial");assert.equal($("messages").textContent,"");
+  assert($("projectIntro").hidden);
+  $("listProjects").click();await tick();
+  assert.equal($("existing").querySelector("img"),null);assert.equal($("chosenPath").textContent,"local");
+  $("selectExisting").click();await tick();
+  assert($("feishuScope").textContent.includes("feishu-trial")&&$("feishuScope").textContent.includes("/sessions"));
+  $("useDefault").click();await tick();
+  assert.deepEqual(changes,["create","P1234567890","default"]);
+  assert.equal($("projectName").textContent,"feishu-codex");
+  console.log("OK: pairing project picker, confirmation, project isolation and desktop selection");
+ }finally{win.close()}
+}
+workspace().then(enrollment).then(firstRobot).then(picker).catch(e=>{console.error(e);process.exitCode=1});

@@ -62,6 +62,7 @@ class WrongProject(RuntimeError):
 
 
 class Server:
+    expected_project = None
     def __init__(self, executable, folder):
         self.lock = threading.RLock()
         self.pending = {}
@@ -194,11 +195,17 @@ class Server:
                         break
             self.project_id=entry["id"]
             return entry
-        entry=self.rpc("project/create",name="feishu-codex",roots=[{"path":str(self.folder)}],
-                       idempotencyKey=str(uuid.uuid5(uuid.NAMESPACE_URL,"feishu-codex:"+str(self.folder).casefold())))["project"]
-        if len(entry["roots"])!=1 or Path(entry["roots"][0]["path"]).resolve()!=self.folder:
+        return self.create_project()
+
+    def create_project(self,folder=None):
+        folder=folder or self.folder
+        entry=self.rpc("project/create",name=folder.name,roots=[{"path":str(folder)}],
+                       idempotencyKey=str(uuid.uuid5(uuid.NAMESPACE_URL,"feishu-codex:"+str(folder).casefold())))["project"]
+        if (not entry.get("id") or entry.get("name")!=folder.name
+                or len(entry["roots"])!=1 or Path(entry["roots"][0]["path"]).resolve()!=folder):
             raise WrongProject()
-        self.project_id=entry["id"]
+        if folder==self.folder:
+            self.project_id=entry["id"]
         return entry
 
     def check_folder(self,res):
@@ -207,6 +214,9 @@ class Server:
             self.close()
             raise WrongProject()
         info=res["thread"]
+        if self.expected_project and info.get("projectId")!=self.expected_project:
+            self.close()
+            raise WrongProject()
         if self.project_id and info.get("projectId")!=self.project_id:
             updated=self.rpc("thread/metadata/update",threadId=info["id"],projectId=self.project_id)
             if updated["thread"].get("projectId")!=self.project_id:

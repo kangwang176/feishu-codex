@@ -153,6 +153,7 @@ class DesktopQueue:
             raise MissingRecord()
         info=self.reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
         if (info["id"]!=sid or info.get("ephemeral") or not info.get("projectId")
+                or isinstance(self.reader.expected_project,str) and self.reader.expected_project!=info["projectId"]
                 or not info.get("cwd") or Path(info["cwd"]).resolve()!=self.reader.folder
                 or self.project and self.project!=info["projectId"]):
             raise WrongProject()
