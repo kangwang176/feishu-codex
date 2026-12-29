@@ -96,6 +96,14 @@ class Bridge:
         self.projects=Projects(self.prefix)
         self.project_token=secrets.token_urlsafe(16)
         self.suggestion=""
+        self.robot_name=self.organization=""
+        # One local note per paired app and owner, shared across that pair's projects.
+        self.note_path=Path(str(self.projects.prefix)+".note")
+        try:
+            note=self.note_path.read_text(encoding="utf8")
+            self.robot_note=note if note.isprintable() and len(note)<=32 else ""
+        except (OSError,UnicodeError):
+            self.robot_note=""
         self.receipts=Receipts(bot.root/(self.prefix.name+".receipt.json"))
         self.receipt_check=threading.Lock()
         self.wait_choice=None
@@ -111,6 +119,19 @@ class Bridge:
         self.topology=FlowCard(self)
         self.guide_id=None
         self.web_answer=None
+
+    def save_robot_note(self,note):
+        if not isinstance(note,str) or not note.isprintable() or len(note)>32:
+            raise ValueError("请填写最多 32 个可显示字符。")
+        with self.lock:
+            note=note.strip()
+            if note:
+                tmp=self.note_path.with_suffix(".note.tmp")
+                tmp.write_text(note,encoding="utf8")
+                tmp.replace(self.note_path)
+            else:
+                self.note_path.unlink(missing_ok=True)
+            self.robot_note=note
 
     def workspace_state(self,projects):
         prefix,folder=projects.prefix,self.bot.work

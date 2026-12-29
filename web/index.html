@@ -7,7 +7,7 @@
 </head>
 <body>
 <aside>
-<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 5.0 α2</small></div></div>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 5.0 α3</small></div></div>
 <nav hidden>
 <button data-page="home"><i data-icon="home"></i>工作台</button>
 <button data-page="agents"><i data-icon="users"></i>智能体</button>
@@ -18,9 +18,14 @@
 <div class="foot"><span id="dot"></span><b id="connection">正在连接</b><small>仅本机访问 · 127.0.0.1</small></div>
 </aside>
 <main>
-<header><span class="project"><i data-icon="folder"></i><span id="projectName">Feishu Codex</span></span><button id="pickProject" hidden>选择项目</button><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
+<header>
+<button id="robotButton" hidden title="机器人管理"><span id="robotMark" aria-hidden="true"></span><span id="robotTitle"></span></button>
+<span id="trialNotice" hidden>试用</span>
+<span id="feishu" hidden></span>
+<button id="pickProject" class="project" hidden title="选择项目"><i data-icon="folder"></i><span id="projectName"></span><span aria-hidden="true">⌄</span></button>
+<button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button>
+</header>
 <div id="alert" hidden role="alert"></div>
-<article id="trialNotice" hidden><h2>试用配置 · 独立的飞书绑定</h2><p>共用本机 Codex 登录和额度。可为试用机器人新建独立项目。退出后台后打开原来的 FeishuCodex.exe 即可恢复原机器人。</p></article>
 <article id="feishuScope" hidden></article>
 <div id="notice" hidden><button id="accessNotice"></button></div>
 <section id="access">
@@ -37,16 +42,11 @@
 </div>
 </article></section>
 <section id="home" hidden>
-<h1>工作台</h1>
-<article id="projectIntro" hidden><div class="line"><h2>机器人在哪里工作？</h2><button id="chooseFirst" class="primary">选择项目</button></div><p>当前使用默认项目 feishu-codex。可以沿用它、新建独立项目，或接续 Windows Codex 已有会话。</p></article>
-<div class="health"><span>后台在线</span><span id="feishu"></span><span id="codex"></span><span>浏览器已授权</span></div>
-<div class="metrics">
-<article><span>助手任务</span><strong id="phase">—</strong></article>
-<article><span>已绑定智能体</span><strong id="count">—</strong></article>
-<article><span>桌面已加载</span><strong id="loaded">—</strong></article>
-</div>
-<article class="compose">
-<div class="line"><h2>发起任务</h2><label>执行方式　<select id="transport"><option value="direct">助手直连</option><option value="desktop">Windows 桌面队列</option></select></label></div>
+<div class="line titleRow"><h1>工作台</h1><span class="stats"><b id="phase"></b><span>已绑定 <b id="count">0</b></span><span>桌面已加载 <b id="loaded">0</b></span></span></div>
+<div id="projectIntro" class="line" hidden><span>当前使用默认项目，可为机器人单独建一个。</span><button id="chooseFirst">选择项目</button></div>
+<article id="welcome" hidden><h2 id="welcomeTitle"></h2><p id="welcomeHelp"></p><button class="primary" id="guideAction"></button></article>
+<article class="compose" id="composer">
+<div class="line"><h2>新任务</h2><label><span class="sr">执行方式</span><select id="transport"><option value="direct">助手直连</option><option value="desktop">桌面队列</option></select></label></div>
 <div id="modes"><button data-mode="single">单人对话</button><button data-mode="pair">指定复核</button><button data-mode="team">全员协作</button></div>
 <div class="line"><select id="role" aria-label="起草角色"></select><span id="participants"></span></div>
 <textarea id="prompt" maxlength="6000" placeholder="输入问题或需要复核的方案…" aria-label="任务内容"></textarea>
@@ -54,23 +54,23 @@
 <p id="hint"></p>
 </article>
 <article id="answer" hidden><h2 id="answerTitle"></h2><pre id="answerBody"></pre></article>
-<article id="firstReview">
-<div class="line"><h2>在飞书试一次双人复核</h2><button id="copyExample">复制示例</button></div>
+<details id="firstReview"><summary>飞书双人复核示例</summary>
+<div class="line"><b>发给机器人试一试</b><button id="copyExample">复制示例</button></div>
 <p>复制到机器人私聊并发送。主会话起草，独立复核检查。其他成员不会收到题目。</p>
 <pre id="exampleText">复核：73 人参加培训，每盒 8 份茶点，每盒 56 元。9 盒够吗？最少买几盒，多少钱？</pre>
 <small id="copyNote" role="status">复制不发消息。发送后会使用 Codex 额度，发「交接」查看复核记录。</small>
-</article>
-<article><div class="line"><h2>最近任务</h2><button id="details">查看拓扑 →</button></div><div id="recent"></div></article>
+</details>
+<article id="recentTask" hidden><div class="line"><h2>最近任务</h2><button id="details">查看拓扑 →</button></div><div id="recent"></div></article>
 </section>
 <section id="agents" hidden><h1>智能体</h1><p>已在 Windows Codex 中打开的角色可用桌面队列。网页对话不会切换飞书私聊对象。</p><div id="roster"></div>
-<article><h2>成员管理</h2><p>在已绑定的飞书私聊中发送指令。只有本人能创建或归档成员。</p>
+<details><summary>成员管理</summary><p>在已绑定的飞书私聊中发送指令。只有本人能创建或归档成员。</p>
 <pre>团队
 复核：只请主会话和独立复核核对问题
 协作：请全员参与讨论
 模板
 /new 名称 职责
 /switch 名称
-/model</pre></article></section>
+/model</pre></details></section>
 <section id="history" hidden><h1>聊天记录</h1><article>
 <div class="line"><select id="reader" aria-label="历史角色"></select><button id="read">刷新记录</button><button id="thread">在 Codex 中打开</button></div>
 <p>只读查询最近 40 条消息，不恢复会话，不取得写锁。</p><div id="messages"></div></article></section>
@@ -79,21 +79,22 @@
 <article><h2>协作交接</h2><div id="cards"></div></article>
 <article><h2>执行记录</h2><div id="events"></div></article></section>
 <section id="settings" hidden><h1>连接与设置</h1>
-<article id="picker" hidden>
-<div class="line"><h2>选择项目</h2><button id="project">在 Codex 打开专用项目</button></div>
-<p id="selection"></p><pre id="folder"></pre>
-<div class="line"><b>使用已有项目</b><button id="listProjects">读取本机项目</button></div>
-<small>选已有桌面项目只切换飞书。随后在飞书发 /sessions，按编号绑定主会话。</small>
-<div class="line" id="choices" hidden><select id="existing" aria-label="已有项目"></select><button id="selectExisting">切换</button></div>
-<small id="chosenPath"></small>
-<div class="line"><label for="workspaceName"><b>新建独立项目</b></label><input id="workspaceName" type="text" autocomplete="off" maxlength="48" placeholder="填写机器人名称"><button id="createProject" class="primary">新建并切换</button></div>
-<small>在 Documents\Codex 下新建同名目录。飞书和网页一起切换，原会话与文件保留。</small>
-<div class="line"><b>默认项目 · feishu-codex</b><button id="useDefault">使用默认项目</button></div>
-<p id="pickerNote" role="status"></p></article>
-<article><h2>飞书机器人</h2>
-<p id="bind"></p><p id="detail"></p>
+<article id="robotPanel">
+<div class="line"><h2 id="robotHeading">机器人管理</h2><span class="tag" id="profile"></span></div>
+<div id="robotInfo" hidden>
+<dl class="facts">
+<dt>机器人</dt><dd id="officialName"></dd>
+<dt>所属组织</dt><dd id="organization"></dd>
+<dt>飞书项目</dt><dd id="robotProject"></dd>
+<dt>连接状态</dt><dd id="robotStatus"></dd>
+</dl>
+<details id="noteEditor"><summary>本机备注</summary>
+<div class="line"><input id="robotNote" type="text" aria-label="本机备注" placeholder="例如：运营组测试助手" maxlength="32"><button id="saveNote">保存</button></div>
+<small id="noteStatus" role="status">仅保存在本机，不修改飞书名称。留空保存可清除。</small></details>
+</div>
+<p id="detail"></p>
 <div id="setup" hidden>
-<p>先确认电脑上的 Codex 已登录，再选下面一种方式。已有应用请展开「连接已有的飞书应用」。新建前核对飞书组织和同名应用，扫码会申请私聊读取、机器人发消息、消息事件和卡片回调。</p>
+<p>先登录 Codex，再核对飞书组织和同名应用，扫码会申请私聊读取、机器人发消息、消息事件和卡片回调。</p>
 <label><input type="checkbox" id="images"> 同时申请图片与文件资源权限，用于图形拓扑</label>
 <div class="line"><button id="register" class="primary">扫码创建机器人</button><button id="cancel" hidden>取消扫码</button></div>
 <img id="qr" hidden alt="用飞书扫码确认创建">
@@ -104,18 +105,37 @@
 </div>
 <div id="pairing" hidden><p>先确认应用已发布、仅本人可用，消息事件与卡片回调都走长连接。点下方按钮显示配对码，用扫码时的飞书身份找到机器人，单独私聊发送这串码。收到「配对成功」后发「帮助」。</p>
 <button id="pin">显示或隐藏配对码</button><pre hidden id="pinCode"></pre></div>
-<p>凭据在配对后由 Windows 加密保存。审批仅限已绑定的飞书私聊。</p>
-<button id="unbind" hidden>清除凭据并解除绑定</button></article>
-<article><h2>浏览器授权</h2><p>仅授权你自己的浏览器。授权后可以查看会话、发起任务和管理后台。</p>
-<div id="requests"></div><div id="devices"></div></article>
-<article><h2>后台运行</h2>
-<div class="line"><label for="boot">登录 Windows 后自动在后台运行</label><input type="checkbox" id="boot"></div>
-<div class="line"><label for="tray">在 Windows 右下角显示托盘图标</label><input type="checkbox" id="tray"></div>
-<p>关闭网页后机器人继续运行。双击 FeishuCodex.exe 即可重新打开控制台。</p>
-<div class="line"><small id="exitNote">退出后机器人将离线，保留配对和聊天记录。</small><button id="restart">重启后台</button><button id="exit">退出后台</button></div></article>
-<article><div class="line"><h2>共享 App Server</h2><button id="probe">检查共享状态</button></div>
-<p>只检查本机控制接口与已加载角色，不会启动共享服务或改变会话。</p><pre id="diagnosis" hidden></pre></article>
-<article><h2>运行日志</h2><p>仅显示本次运行最近 100 条状态，不记录消息内容和凭据。</p><pre id="logs"></pre></article>
+<small id="privacy">配对后由 Windows 加密保存凭据。请只授权本人使用。</small>
+<details id="robotActions" hidden><summary>管理飞书应用与解绑</summary>
+<p>解绑仅清除当前配置的凭据和浏览器授权，并退出后台。飞书应用、Codex 会话和文件保留。</p>
+<p>如需删除已发布的企业自建应用，请先让管理员停用，再由开发者在「凭证与基础信息」底部删除。删除后不可恢复。</p>
+<div class="line links">
+<a href="https://open.feishu.cn/app" target="_blank" rel="noopener noreferrer">飞书开发者后台 ↗</a>
+<a href="https://www.feishu.cn/admin" target="_blank" rel="noopener noreferrer">飞书管理后台 ↗</a>
+<button id="unbind" hidden>解除本机绑定</button></div>
+</details></article>
+<details id="picker" class="panel" hidden><summary>选择项目</summary>
+<div class="line"><b>专用目录</b><button id="project">在 Codex 打开专用项目</button></div>
+<p id="selection"></p><pre id="folder"></pre>
+<div class="line"><b>使用已有项目</b><button id="listProjects">读取本机项目</button></div>
+<small>选已有桌面项目只切换飞书。随后在飞书发 /sessions，按编号绑定主会话。</small>
+<div class="line" id="choices" hidden><select id="existing" aria-label="已有项目"></select><button id="selectExisting">切换</button></div>
+<small id="chosenPath"></small>
+<div class="line"><label for="workspaceName"><b>新建独立项目</b></label><input id="workspaceName" type="text" autocomplete="off" maxlength="48" placeholder="填写机器人名称"><button id="createProject" class="primary">新建并切换</button></div>
+<small>在 Documents\Codex 下新建同名目录。飞书和网页一起切换，原会话与文件保留。</small>
+<div class="line"><b>默认项目 · feishu-codex</b><button id="useDefault">使用默认项目</button></div>
+<p id="pickerNote" role="status"></p></details>
+<details class="panel" id="authorization"><summary>浏览器授权</summary>
+<p>仅授权你自己的浏览器。授权后可以查看会话、发起任务和管理后台。</p>
+<div id="requests"></div><div id="devices"></div></details>
+<details class="panel" id="advanced"><summary>启动与诊断</summary>
+<div class="line" id="bootLine"><label for="boot">登录 Windows 后自动运行</label><input type="checkbox" id="boot"></div>
+<div class="line" id="trayLine"><label for="tray">显示系统托盘图标</label><input type="checkbox" id="tray"></div>
+<p id="bind"></p><p id="codex"></p>
+<div class="line"><b>共享 App Server</b><button id="probe">检查共享状态</button></div>
+<pre id="diagnosis" hidden></pre>
+<details><summary>本次运行日志</summary><pre id="logs"></pre></details></details>
+<div class="line power"><small id="exitNote"></small><button id="restart">重启后台</button><button id="exit">退出后台</button></div>
 </section>
 </main>
 </body></html>

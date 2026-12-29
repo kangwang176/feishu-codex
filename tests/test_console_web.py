@@ -147,6 +147,23 @@ class ConsoleTests(TestCase):
         self.assertEqual(self.request("/api/restart",{"confirmed":True})[0],200)
         self.panel.request_exit.assert_called_with("restart")
 
+    def test_robot_changes_require_current_backend_and_authorization(self):
+        self.panel.runtime=Mock()
+        self.panel.runtime.profile.exists.return_value=True
+        self.panel.request_exit=Mock()
+        data=dict(instance=self.panel.instance,confirmed=True,note="研发")
+        for action in ("/api/unbind","/api/robot-note"):
+            self.assertEqual(self.request(action,data,Authorization="")[0],403)
+            self.assertEqual(self.request(action,dict(data,instance="previous"))[0],409)
+        self.assertFalse(self.b.note_path.exists())
+        self.assertEqual(self.request("/api/unbind",dict(data,confirmed=False))[0],409)
+        self.b.run_id="active"
+        self.assertEqual(self.request("/api/unbind",data)[0],409)
+        self.panel.request_exit.assert_not_called()
+        self.b.run_id=""
+        self.assertEqual(self.request("/api/unbind",data)[0],200)
+        self.panel.request_exit.assert_called_once_with("unbind")
+
     def test_split_activity_owner_and_missing_snapshot(self):
         self.panel.monitor.snapshot.return_value={self.b.sid():("idle",False)}
         with patch("feishu_codex.console_web.owner_kind",side_effect=["desktop","external"]):

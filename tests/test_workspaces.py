@@ -184,3 +184,47 @@ class WorkspaceTests(TestCase):
                 self.assertEqual(self.b.suggestion,expected)
         self.assertFalse(self.b.projects.file.exists())
         self.assertFalse((self.default.parent/"feishu-trial").exists())
+
+    def test_display_identity_is_not_a_folder_or_secret(self):
+        client=Mock()
+        self.bot.app="cli_0123456789abcdef"
+        tenant=client.tenant.v2.tenant.query.return_value
+        tenant.success.return_value=True
+        tenant.data.tenant.name="测试组织\n\u202e"
+        with patch.multiple(bot,client=client,app=self.bot.app,create=True), \
+                patch("lark_oapi.channel.bot_identity.fetch_bot_identity",new_callable=AsyncMock) as fetch:
+            fetch.return_value=SimpleNamespace(app_id=self.bot.app,name="运营 / 客服 🤖")
+            bot.suggest_project(self.b)
+        state=self.panel.snapshot(self.b)
+        self.assertEqual(state["organization"],"测试组织")
+        self.assertEqual(state["appSuffix"],"cdef")
+        self.assertEqual(state["robotName"],"运营 / 客服 🤖")
+        self.assertEqual(state["projectSuggestion"],"")
+        self.assertNotIn(self.bot.app,str(state))
+        self.assertFalse(self.b.projects.file.exists())
+
+    def test_no_extra_permissions_required(self):
+        client=Mock()
+        client.tenant.v2.tenant.query.side_effect=TimeoutError()
+        with patch.multiple(bot,client=client,app=self.bot.app,create=True), \
+                patch("lark_oapi.channel.bot_identity.fetch_bot_identity",new_callable=AsyncMock) as fetch:
+            fetch.return_value=SimpleNamespace(app_id="wrong",name="foreign")
+            bot.suggest_project(self.b)
+        self.assertEqual((self.b.robot_name,self.b.organization,self.b.suggestion),("","",""))
+        self.assertIn("当前项目",self.send("帮助"))
+
+    def test_note_is_per_robot_and_owner_not_per_project(self):
+        def save(text):
+            self.panel.handle("/api/robot-note",dict(note=text,instance=self.panel.instance))
+        save(" 财务助手 ")
+        self.web("create",name="billing")
+        self.assertEqual(self.panel.snapshot(self.b)["robotNote"],"财务助手")
+        self.assertEqual(Bridge(self.bot,"owner").robot_note,"财务助手")
+        self.assertEqual(Bridge(self.bot,"guest").robot_note,"")
+        with patch.object(self.bot,"app","different"):
+            self.assertEqual(Bridge(self.bot,"owner").robot_note,"")
+        for note in ["x\nb","x"*33,"\u202e",None]:
+            with self.assertRaises(ValueError):
+                save(note)
+        save("")
+        self.assertFalse(self.b.note_path.exists())

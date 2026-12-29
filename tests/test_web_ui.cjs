@@ -171,4 +171,44 @@ async function picker(){
   console.log("OK: pairing project picker, confirmation, project isolation and desktop selection");
  }finally{win.close()}
 }
-workspace().then(enrollment).then(firstRobot).then(picker).catch(e=>{console.error(e);process.exitCode=1});
+async function robots(){
+ const {win,$,tick,state}=fixture();
+ try{
+  Object.assign(state,{instance:"test",configured:true,trial:true,running:false,robotName:"<img src=x>🤖",
+   organization:"示例组织",appSuffix:"ae46",project:"项目一",projectChosen:true});
+  let confirmed="",unbind=0;
+  win.scrollTo=()=>{};win.confirm=q=>{confirmed=q;return false};
+  win.fetch=async(path,opts)=>{
+   const data=JSON.parse(opts.body);
+   if(path==="/api/unbind")unbind++;
+   if(path==="/api/robot-note"){
+    assert.equal(data.instance,"test");
+    state.robotNote=data.note;
+    return {ok:true,json:async()=>({note:data.note})};
+   }
+   return {ok:true,json:async()=>path==="/api/access/status"?{authorized:true}:{...state}};
+  };
+  win.eval(fs.readFileSync("web/ui.js","utf8"));await tick();
+  assert.equal($("robotTitle").textContent,state.robotName);
+  assert(!$("officialName").querySelector("img"));
+  assert(!$("advanced").open&&!$("firstReview").open&&!$("robotActions").open);
+  $("robotButton").click();assert(!$("settings").hidden);
+  assert.equal($("organization").textContent,"示例组织");
+  assert.equal($("profile").textContent,"试用配置");
+  $("robotNote").value="二号助手";$("robotNote").dispatchEvent(new win.Event("input"));
+  $("reload").click();await tick();assert.equal($("robotNote").value,"二号助手");
+  $("saveNote").click();await tick();assert.equal($("robotTitle").textContent,"二号助手");
+  assert($("officialName").textContent.includes("ae46"));
+  $("unbind").click();await tick();
+  for(const detail of ["ae46","示例组织","二号助手","试用配置"])assert(confirmed.includes(detail));
+  assert.equal(unbind,0);
+  Object.assign(state,{robotNote:"",robotName:"",organization:"",online:false,roles:[]});
+  $("reload").click();await tick();
+  assert($("robotTitle").textContent.includes("ae46"));
+  assert($("organization").textContent.includes("未获取"));
+  assert($("composer").hidden&&!$("welcome").hidden);
+  assert.equal($("feishu").textContent,"飞书离线");
+  console.log("OK: robot identity, scoped label, fallback and unbind confirmation");
+ }finally{win.close()}
+}
+workspace().then(enrollment).then(firstRobot).then(picker).then(robots).catch(e=>{console.error(e);process.exitCode=1});

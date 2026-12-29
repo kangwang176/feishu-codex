@@ -4,16 +4,27 @@
 
 一个飞书机器人就能接收问题、返回答案，也能请另一个会话复核。电脑要保持开机、联网且不休眠。日常使用可以关掉网页，后台会继续工作。无需公网服务器或单独的 API Key。
 
-**Windows x64 · [5.0 Alpha 2 预览版](https://github.com/kangwang176/feishu-codex/releases/tag/v5.0.0-alpha.2)**　[第一次使用](#第一次使用) · [已有机器人，另建一个](#trial) · [让 Codex 帮忙安装](#assisted) · [飞书速查](#飞书速查) · [完整手册](docs/manual.md)
+**Windows x64 · [5.0 Alpha 3 预览版](https://github.com/kangwang176/feishu-codex/releases/tag/v5.0.0-alpha.3)**　[第一次使用](#第一次使用) · [已有机器人，另建一个](#trial) · [让 Codex 帮忙安装](#assisted) · [飞书速查](#飞书速查) · [完整手册](docs/manual.md)
 
 | 选一个程序下载 | 适合谁 |
 | --- | --- |
-| [下载 FeishuCodex.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.2/FeishuCodex.exe) | 第一次安装，或希望沿用原机器人 |
-| [下载 FeishuCodex-Trial.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.2/FeishuCodex-Trial.exe) | 保留旧绑定，另建试用机器人。请保留这个文件名，按[第 2 步](#trial)切换 |
+| [下载 FeishuCodex.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.3/FeishuCodex.exe) | 第一次安装，或希望沿用原机器人 |
+| [下载 FeishuCodex-Trial.exe](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.3/FeishuCodex-Trial.exe) | 保留旧绑定，另建试用机器人。请保留这个文件名，按[第 2 步](#trial)切换 |
 
-两个程序尚未签名，内容相同，通过文件名区分配置。[下载 SHA-256 校验文件](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.2/SHA256SUMS.txt)。下载后在文件所在目录打开 PowerShell，运行 `Get-FileHash .\FeishuCodex*.exe`，与校验文件核对后再启动。
+两个程序尚未签名，内容相同，通过文件名区分配置。[下载 SHA-256 校验文件](https://github.com/kangwang176/feishu-codex/releases/download/v5.0.0-alpha.3/SHA256SUMS.txt)。下载后在文件所在目录打开 PowerShell，运行 `Get-FileHash .\FeishuCodex*.exe`，与校验文件核对后再启动。
 
-> **Alpha 2 新增[选择项目](#choose-project)**。已配对的机器人可直接升级，在飞书发「选择项目」。原固定角色版保存在 [legacy 分支](https://github.com/kangwang176/feishu-codex/tree/legacy)。GitHub 标记的 Latest 可能是更早的版本，使用前请核对版本号。
+> **Alpha 3** 精简了工作台，支持查看当前机器人、添加本机备注和[选择项目](#choose-project)。已有绑定可直接升级。原固定角色版保存在 [legacy 分支](https://github.com/kangwang176/feishu-codex/tree/legacy)。GitHub 标记的 Latest 可能是更早的版本，使用前请核对版本号。
+
+<details>
+<summary>查看界面预览 · 电脑工作台与 Codex 侧边栏</summary>
+
+下图使用虚构的机器人和任务数据。点击顶部的机器人名称进入管理页，点击文件夹切换项目。
+
+<img src="docs/console-home.png" width="720" alt="工作台，单人对话、指定复核和全员协作共用一个输入区">
+
+<img src="docs/console-robot.png" width="360" alt="窄屏机器人管理，显示应用尾号、组织、项目与连接状态">
+
+</details>
 
 ## 第一次使用
 
@@ -23,7 +34,7 @@
 
 在 Windows 打开 PowerShell，输入 `codex login status`。看到 `Logged in` 即可继续。提示未登录时运行 `codex login`，在浏览器里自己登录。找不到命令时请按 [Codex CLI 指南](https://developers.openai.com/codex/cli/)安装，或直接用[下方的 Codex 安装提示](#assisted)。
 
-已有 5.0 Alpha 2 的 `FeishuCodex.exe` 可跳到第 2 步。其余用户任选一种获取方式。
+已有 5.0 Alpha 3 的 `FeishuCodex.exe` 可跳到第 2 步。其余用户任选一种获取方式。
 
 - **下载 EXE**　在 [Releases](https://github.com/kangwang176/feishu-codex/releases) 找到对应版本，展开 Assets，下载 `FeishuCodex.exe`。文件未签名，请用 `Get-FileHash .\FeishuCodex.exe` 核对发布页 SHA-256。找不到对应版本或校验值时，请用下面的源码方式。
 - **从 GitHub 源码生成**　在仓库选择 `main`，点 **Code → Download ZIP**。解压，进入能同时看到 `README.md` 和 `scripts` 的文件夹。在文件夹空白处右键打开终端，逐行运行以下命令。第一条显示 `OK: Codex CLI + login + Feishu SDK` 后再运行第二条。提示找不到 uv 时，重开终端再试。[详细安装和排错](docs/manual.md#source-install)
@@ -33,7 +44,7 @@
 .\scripts\build.cmd
 ```
 
-看到 `Built dist\v5.0-alpha2\FeishuCodex.exe` 后，在资源管理器打开 `dist\v5.0-alpha2`。不需要运行 `start.cmd`。
+看到 `Built dist\v5.0-alpha3\FeishuCodex.exe` 后，在资源管理器打开 `dist\v5.0-alpha3`。不需要运行 `start.cmd`。
 
 <a name="trial"></a>
 
@@ -45,20 +56,20 @@
 | 已有机器人，只想升级 | 等旧任务结束，在旧网页「连接与设置 → 退出后台」，再双击新版 EXE。原绑定会自动恢复，无需扫码。 |
 | **已有机器人，想从头建一个新机器人** | 先在旧网页「连接与设置 → 退出后台」。双击上方下载的 `FeishuCodex-Trial.exe`。如果只有普通版，可在它所在的文件夹运行 `.\FeishuCodex.exe --trial`。 |
 
-**试用配置**与原配置一次只能运行一个。关闭标签页不会退出后台。旧网页已关时双击旧 EXE 重新打开。不要点「清除凭据并解除绑定」。文件扩展名隐藏时请先在资源管理器「查看 → 显示」打开文件扩展名。
+**试用配置**与原配置一次只能运行一个。关闭标签页不会退出后台。旧网页已关时双击旧 EXE 重新打开。不要点「解除本机绑定」。文件扩展名隐藏时请先在资源管理器「查看 → 显示」打开文件扩展名。
 
 试用配置单独保存飞书绑定、浏览器授权和会话编号，仍共用 Windows 用户、Codex 登录、额度、默认项目目录和本机 HTTPS 证书。下次打开试用副本会恢复试用机器人。要回到原机器人，先退出试用后台，再打开原 EXE。试用配置不会自动删除飞书上新建的应用。
 
 ### 3. 授权本机网页
 
-1. 程序会打开本机网页。核对左上角 **5.0 α2**。如仍显示旧版，请先回第 2 步退出旧后台。不要在手机浏览器输入这个地址。
+1. 程序会打开本机网页。核对左上角 **5.0 α3**。如仍显示旧版，请先回第 2 步退出旧后台。不要在手机浏览器输入这个地址。
 2. 起一个浏览器名称，点「申请授权 → 在 Windows 中确认」。核对网页与 Windows 弹窗的六位编号，只有本人发起且编号一致时才点「是」。这是浏览器授权编号，不要发给飞书。
-3. 授权后进入「连接与设置」。试用用户应先看到 **试用配置 · 独立的飞书绑定**。看不到这行时先停止，检查打开的是哪个文件。若页面已显示「已绑定本人」，说明该配置已经有机器人。
+3. 授权后进入「连接与设置」。试用用户应先看到 **试用配置**。看不到这行时先停止，检查打开的是哪个文件。若页面已显示「已绑定本人」，说明该配置已经有机器人。
 
 ### 4. 扫码创建飞书机器人
 
 1. 手机飞书切到准备用来办公的组织。在[飞书开发者后台](https://open.feishu.cn/app)确认身份，检查有没有已经创建的同名应用。
-2. 在本机网页「连接与设置 → 飞书机器人」点 **扫码创建机器人**，确认后用飞书扫一扫。需要图片版协作图时可先勾选图片与文件资源权限。只试文字问答可不勾。
+2. 在本机网页「连接与设置 → 连接飞书」点 **扫码创建机器人**，确认后用飞书扫一扫。需要图片版协作图时可先勾选图片与文件资源权限。只试文字问答可不勾。
 3. 在手机上核对组织、应用名称和申请的权限，再确认。记下实际应用名称，稍后要用它搜索机器人。已有可用应用时跳过扫码，展开「连接已有的飞书应用」，由本人在本机网页填写 App ID 和 App Secret，点「连接飞书」。
 4. **保持本机后台运行**。等待网页出现「显示或隐藏配对码」。如果扫码后没连上，先到开发者后台确认应用是否已创建。已创建就改走连接已有应用，避免重复扫码。
 
@@ -94,6 +105,12 @@
 
 **选了桌面项目**时，只有飞书切换。再发 `/sessions`，找到想接续的会话，发 `/bind 主会话 S编号`，把 S 编号换成列表中的完整编号。需要复核时另绑一个会话。任务需本人确认，网页工作台和历史仍属于原专用项目。[详细步骤和权限说明](docs/manual.md#projects)
 
+#### 如何区分不同机器人
+
+点击网页顶部的机器人名称，或打开 **连接与设置 → 机器人管理**。核对应用尾号、所属组织、当前飞书项目和在线状态。如果两个机器人同名，展开「本机备注」分别命名。备注只改变本机显示，飞书搜索仍用原名。
+
+一次只连接一个机器人。切换默认配置和试用配置时，先退出后台，再打开对应的 EXE。**切换或升级无需解绑。** 如需移除绑定，展开「管理飞书应用与解绑」。[解绑与删除的区别](docs/manual.md#robot-management)
+
 #### 验收连接
 
 | 逐步检查 | 成功标志 |
@@ -112,7 +129,7 @@
 把从 GitHub 解压的项目文件夹交给 Windows Codex。复制下面一段，保留符合自己情况的一种安装方式。
 
 ```text
-请读 README.md、AGENTS.md 和 docs/manual.md，在 Windows 安装 Feishu Codex 5.0 Alpha 2。
+请读 README.md、AGENTS.md 和 docs/manual.md，在 Windows 安装 Feishu Codex 5.0 Alpha 3。
 我的选择是「首次安装 / 升级原机器人 / 保留原机器人，另建一个试用机器人」。
 先核对已运行的后台、版本、Codex CLI 登录和脚本目录。优先用校验过的同版 EXE，否则在仓库根目录依次运行 scripts\install.cmd 和 scripts\build.cmd，并对 EXE 执行 --self-test，检查退出码。
 若有旧后台，请等我在网页退出，不能强杀、清除凭据或改写已有绑定。另建机器人时必须用 --trial，核对网页有试用标记。打开对应本机控制台，引导我按 README 第 3 至 5 步操作。
@@ -121,7 +138,7 @@
 
 ## 先试一道题
 
-已配对的用户，在机器人**私聊**里把下面一行作为一条消息发出去。工作台也有「复制示例」按钮。
+已配对的用户，在机器人**私聊**里把下面一行作为一条消息发出去。工作台展开「飞书双人复核示例」后可点「复制示例」。
 
 ```text
 复核：73 人参加培训，每盒 8 份茶点，每盒 56 元。9 盒够吗？最少买几盒，多少钱？

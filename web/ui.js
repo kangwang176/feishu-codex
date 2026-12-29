@@ -21,6 +21,7 @@ const storageKey="feishu-codex.browser.v1";
 let restarting=false,wasPending=false,devicesKey="";
 function credential(){return localStorage.getItem(storageKey)||""}
 async function api(action,data={}){
+ if(["unbind","robot-note"].includes(action))data.instance=state?.instance;
  if(["submit","project","thread","history","projects","select-project"].includes(action))data.projectToken=state?.projectToken;
  const headers={"Content-Type":"application/json"};
  const token=credential();
@@ -37,7 +38,12 @@ function gate(online,code){
  $("pinCode").textContent="";$("pinCode").hidden=true;
  $("qr").removeAttribute("src");$("qr").hidden=true;
  state=null;
- $("projectName").textContent="Feishu Codex";
+ $("projectName").textContent=$("robotTitle").textContent=$("robotMark").textContent="";
+ $("robotButton").hidden=$("trialNotice").hidden=$("feishu").hidden=true;
+ $("robotNote").value="";delete $("robotNote").dataset.edited;
+ $("workspaceName").value="";delete $("workspaceName").dataset.edited;
+ $("robotActions").open=$("noteEditor").open=false;
+ document.title="Feishu Codex · 本机控制台";
  $("pickProject").hidden=$("feishuScope").hidden=true;
  document.querySelector("nav").hidden=$("notice").hidden=true;
  if(page!=="access")show("access");
@@ -70,16 +76,51 @@ function deviceRow(d,pending){
  if(pending){action("允许",true);action("拒绝",false)}else action(d.current?"退出登录":"撤销");
  return row;
 }
+function identity(s){
+ const profile=s.trial?"试用配置":"默认配置";
+ const suffix=s.appSuffix?" · 尾号 "+s.appSuffix:"";
+ const name=s.robotName||((s.configured||s.paired)?"飞书机器人"+suffix:"连接机器人");
+ return {name,profile,title:s.robotNote||name,suffix};
+}
+function robot(s){
+ const {name,profile,title,suffix}=identity(s);
+ const connected=s.online?"飞书在线":"飞书离线";
+ $("robotButton").hidden=!s.paired&&!s.configured;
+ $("robotTitle").textContent=title;
+ $("robotButton").title=title+" · "+profile+" · 机器人管理";
+ $("robotMark").textContent=Array.from(title.toUpperCase())[0]||"F";
+ $("robotMark").className=s.trial?"trial":"";
+ document.title=title+" · "+profile+" · Feishu Codex";
+ $("profile").textContent=profile;
+ $("trialNotice").hidden=!s.trial;
+ $("feishu").hidden=!s.paired&&!s.configured;
+ $("feishu").textContent=connected;
+ $("feishu").className=s.online?"online":"offline";
+ $("robotInfo").hidden=!s.paired;
+ $("robotHeading").textContent=s.paired||s.configured?"机器人管理":s.pairing?"私聊配对":"连接飞书";
+ $("officialName").textContent=s.robotName?s.robotName+suffix:name;
+ $("organization").textContent=s.organization||"未获取，可在飞书后台核对";
+ $("robotProject").textContent=s.feishuProject||s.project||"待选择";
+ $("robotStatus").textContent=connected+" · "+(s.paired?"已绑定本人":"待配对");
+ $("privacy").hidden=!!s.configured;
+ $("robotActions").hidden=!s.configured;
+ if(!$("robotNote").dataset.edited)$("robotNote").value=s.robotNote||"";
+}
 function settings(s){
- $("feishu").textContent=s.online?"飞书已连接":"飞书未连接";
- $("feishu").className=s.online?"":"warn";
+ robot(s);
  $("codex").textContent="Codex · "+s.codex;
- $("detail").textContent=s.detail+" · "+$("codex").textContent;
+ $("detail").textContent=s.paired&&s.online?"":s.detail||"";
+ const setup=!s.paired&&!s.configured;
+ document.querySelector("nav").hidden=setup;
+ document.querySelector("#settings h1").hidden=setup;
+ document.querySelector("header").hidden=setup;
  $("logs").textContent=s.logs.join("\n");
  $("setup").hidden=!s.setup;
  $("pairing").hidden=!s.pairing;
  if(!s.pairing){$("pinCode").textContent="";$("pinCode").hidden=true}
  $("unbind").hidden=!s.configured;
+ $("bootLine").hidden=s.startup==null;
+ $("trayLine").hidden=s.tray==null;
  $("unbind").disabled=$("restart").disabled=!!(s.running||s.managing);
  $("project").disabled=$("thread").disabled=!s.paired;
  $("thread").textContent=s.handoff?"取消交接 · "+(s.roles.find(r=>r.key===s.handoff)?.name||"等待中"):"在 Codex 中打开";
@@ -99,8 +140,12 @@ function settings(s){
 }
 function show(name){
  page=name;warn();
+ if(name==="access")document.querySelector("header").hidden=true;
  for(const n of all("section"))n.hidden=n.id!==page;
- for(const b of all("nav button"))b.classList.toggle("on",b.dataset.page===page);
+ for(const b of all("nav button")){
+  b.classList.toggle("on",b.dataset.page===page);
+  if(b.dataset.page===page)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+ }
  if(name==="history")read();
  window.scrollTo(0,0);
 }
@@ -125,17 +170,18 @@ function compose(){
  options("role",roles.filter(r=>!pair||r.custom));
  $("role").hidden=team;
  const targets=participants(),desktop=$("transport").value==="desktop";
- $("participants").textContent=team?"主会话分工 → 成员协作 → 独立复核":pair?"起草 → 独立复核 → 确认":"使用原会话";
- $("scope").textContent=desktop?"使用桌面模型、权限和 Codex 额度，审批在电脑处理。结果写入原会话并回到网页。":"仅文字问答 · 使用 Codex 额度 · 结果只回到本机网页";
+ $("participants").textContent=team?"主会话 → 成员 → 独立复核":pair?"起草 → 独立复核 → 确认":"";
+ $("scope").textContent=desktop?"使用桌面权限和额度，审批在电脑处理。结果写入原会话并返回网页。":"仅文字 · 使用 Codex 额度 · 仅回网页";
  $("sendLabel").textContent=desktop?"确认并投递":"发送任务";
  const elsewhere=targets.filter(r=>r.owner==="external").map(r=>r.name);
  const loaded=targets.filter(r=>r.owner==="desktop").map(r=>r.name);
  const unavailable=targets.filter(r=>r.owner!=="desktop"||r.activity!=="idle");
  let reason=!state.paired?"请先在连接与设置中完成配对。":state.running||state.managing?"助手正在处理其他请求，请稍后再试。":pair&&!$("role").value?"请先在飞书用 /new 创建一位成员。":targets.some(r=>!r.bound||r.activity==="invalid")?"请检查会话绑定后重试。":"";
+ if(!reason&&!targets.length)reason="请先在飞书初始化会话。";
  if(!reason&&desktop&&unavailable.length)reason="桌面投递需要全部参与者已加载且空闲。"+unavailable.map(r=>r.name+"（"+(r.owner==="desktop"?r.status:r.ownerLabel)+"）").join("、");
  if(!reason&&desktop&&$("prompt").value.trim().length>1200)reason="桌面任务请限制在 1200 字以内。";
  let note="";
- if(!desktop&&loaded.length)note=loaded.length===targets.length?"参与角色已在桌面加载。可切换到 Windows 桌面队列，直连最多等待 120 秒。":loaded.join("、")+" 已在桌面加载，直连最多等待 120 秒。";
+ if(!desktop&&loaded.length)note=loaded.length===targets.length?"桌面已加载，可选桌面队列。直连最多等 120 秒。":loaded.join("、")+" 已在桌面加载，直连最多等待 120 秒。";
  if(!desktop&&elsewhere.length)note=elsewhere.join("、")+" 被其他程序占用，直连最多等待 120 秒。";
  $("hint").textContent=reason||note;
  $("send").disabled=!!reason||sending||!$("prompt").value.trim();
@@ -169,14 +215,33 @@ let picking=false,items=[];
 function renderPicker(s){
  $("pickProject").hidden=$("picker").hidden=!s.paired;
  $("projectIntro").hidden=!s.paired||s.projectChosen!==false;
- $("projectName").textContent=s.project||"feishu-codex";
+ $("projectName").textContent=s.project||"选择项目";
+ $("pickProject").title="网页专用项目 · "+$("projectName").textContent+" · 选择项目";
  $("selection").textContent="飞书 · "+(s.feishuProject||s.project)+"　网页专用项目 · "+s.project;
  if(s.projectSuggestion&&!$("workspaceName").dataset.edited)$("workspaceName").value=s.projectSuggestion;
  for(const id of ["listProjects","selectExisting","createProject","useDefault"])
   $(id).disabled=!!(picking||s.running||s.managing||s.handoff||!s.paired);
 }
 $("workspaceName").oninput=()=>{$("workspaceName").dataset.edited="yes"};
-$("chooseFirst").onclick=$("pickProject").onclick=()=>{show("settings");$("picker").scrollIntoView?.({block:"start"})};
+function openPanel(id){
+ show("settings");
+ const target=$(id);
+ if(target.tagName==="DETAILS")target.open=true;
+ target.scrollIntoView?.({block:"start"});
+}
+$("chooseFirst").onclick=$("pickProject").onclick=()=>openPanel("picker");
+$("robotButton").onclick=()=>openPanel("robotPanel");
+$("robotNote").oninput=()=>{$("robotNote").dataset.edited="yes";$("noteStatus").textContent="仅保存在本机，不修改飞书名称。留空保存可清除。"};
+$("saveNote").onclick=async()=>{
+ $("saveNote").disabled=true;
+ try{
+  const result=await api("robot-note",{note:$("robotNote").value});
+  delete $("robotNote").dataset.edited;
+  $("noteStatus").textContent=result.note?"本机备注已保存。":"已清除本机备注。";
+  await refresh();
+ }catch(e){$("noteStatus").textContent=e.message}
+ finally{$("saveNote").disabled=false}
+};
 $("existing").onchange=()=>{$("chosenPath").textContent=items[$("existing").selectedIndex]?.folder||""};
 async function pick(key){
  if(picking||!state?.paired)return;
@@ -207,6 +272,7 @@ async function pick(key){
 }
 for(const [id,key] of Object.entries({listProjects:"list",selectExisting:"existing",createProject:"create",useDefault:"default"}))$(id).onclick=()=>pick(key);
 function render(s){
+ if(state?.instance&&state.instance!==s.instance){location.reload();return}
  const pairedNow=state?.pairing&&s.paired;
  if(state&&state.projectToken!==s.projectToken){
   reading++;roster="";items=[];$("choices").hidden=true;
@@ -218,29 +284,38 @@ function render(s){
  }
  state=s;
  renderPicker(s);
- $("trialNotice").hidden=!s.trial;
- $("clock").textContent="更新于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
  settings(s);
- if(pairedNow&&page==="settings")$("picker").scrollIntoView?.({block:"start"});
+ if(pairedNow&&page==="settings")openPanel("picker");
  $("dot").className="up";
  $("connection").textContent="后台在线";
  $("phase").textContent=s.running?(s.task?.nodes.some(n=>n.state==="busy")?"等待会话":"进行中"):s.phase||(s.configured?"等待连接":"待配对");
- $("count").textContent=s.roles.filter(r=>r.bound).length;
+ const bound=s.roles.filter(r=>r.bound).length;
+ $("count").textContent=bound;
+ $("composer").hidden=!bound||!s.paired;
+ $("welcome").hidden=!$("composer").hidden;
+ $("welcomeTitle").textContent=!s.paired?"先连接飞书机器人":s.feishuProject?"飞书已切换到桌面项目":"从飞书发起第一次对话";
+ $("welcomeHelp").textContent=!s.paired?"完成配对后，就可以在这里查看任务和对话。":s.feishuProject?
+  "网页使用专用项目「"+s.project+"」，这里还没有绑定的角色。":
+  "私聊「"+identity(s).name+"」发送一个问题，收到回复后就能在这里继续。提问会使用 Codex 额度。";
+ $("guideAction").hidden=!!s.paired&&!s.feishuProject;
+ $("guideAction").textContent=s.paired?"选择项目":"连接与设置";
+ $("guideAction").onclick=()=>openPanel(s.paired?"picker":"robotPanel");
  $("loaded").textContent=s.roles.filter(r=>r.owner==="desktop").length;
  $("folder").textContent=s.folder;
  $("feishuScope").hidden=!s.feishuProject;
  $("firstReview").hidden=!s.paired||!!s.feishuProject;
- $("feishuScope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定，请在飞书发 /sessions")+"。网页工作台和聊天记录仍使用 "+s.project+"。":"";
+ $("feishuScope").textContent=s.feishuProject?"飞书 · "+s.feishuProject+"（"+(s.feishuRoles.join("、")||"未绑定，请在飞书发 /sessions")+"）　网页 · "+s.project:"";
  $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
  $("tray").checked=!!s.tray;$("tray").disabled=s.tray==null;
  $("exit").disabled=!!(s.running||s.managing);
- $("exitNote").textContent=$("exit").disabled?"任务处理中，请等任务结束后再退出。":"退出后机器人将离线，保留配对和聊天记录。";
+ $("exitNote").textContent=$("exit").disabled?"任务处理中，请稍后退出。":"关网页不影响后台。退出后保留绑定。";
  $("probe").disabled=!s.paired;
  renderAgents(s.roles);compose();
  $("answer").hidden=!s.answer;
  if(s.answer){$("answerTitle").textContent="网页答复 #"+s.answer.number;if($("answerBody").textContent!==s.answer.text)$("answerBody").textContent=s.answer.text}
  const t=s.task;
+ $("recentTask").hidden=!t;
  $("taskTitle").textContent=t?[t.source,t.project,t.desktop?"桌面队列":"",t.mode,"#"+t.number,t.clock].filter(Boolean).join(" · "):"等待第一项任务";
  $("stop").hidden=!s.running;
  $("stop").dataset.number=t?.number??"";
@@ -273,7 +348,7 @@ async function refresh(){
   if(!state){
    warn();restarting=false;devicesKey="";
    document.querySelector("nav").hidden=false;
-   show(s.paired||s.configured?"home":"settings");
+   show(s.paired?"home":"settings");
   }
   render(s);
  }catch(e){
@@ -325,7 +400,7 @@ $("request").onclick=async()=>{
 $("windows").onclick=async()=>{
  try{await api("access/windows");warn("请在 Windows 确认窗口核对编号。")}catch(e){error(e)}
 };
-$("accessNotice").onclick=()=>{show("settings");$("requests").scrollIntoView({block:"center"})};
+$("accessNotice").onclick=()=>openPanel("authorization");
 async function perform(action,data={}){
  warn();
  try{await api(action,data);await refresh()}catch(e){error(e)}
@@ -353,10 +428,12 @@ $("tray").onchange=()=>perform("tray",{enable:$("tray").checked});
 for(const [action,question] of Object.entries({
  restart:"重启后台？飞书将短暂离线，本页会自动重连。",
  exit:"退出后台并断开飞书连接？双击 FeishuCodex.exe 可再次启动。",
- unbind:"清除本机飞书凭据、配对和所有浏览器授权，并退出后台？Codex 对话将保留。"
+ unbind:"将清除当前配置的本机凭据和全部浏览器授权，并退出后台。飞书应用和 Codex 会话会保留。"
 })){
  $(action).onclick=async()=>{
-  if(!confirm(question))return;
+  const id=identity(state);
+  const target=[id.profile,state.robotName||"名称未获取",state.appSuffix?"应用尾号 "+state.appSuffix:"",state.organization,state.robotNote?"本机备注 "+state.robotNote:""].filter(Boolean).join(" · ");
+  if(!confirm(action==="unbind"?"确认解除本机绑定？\n"+target+"\n\n"+question:question))return;
   exiting=true;
   try{
    await api(action,{confirmed:true});

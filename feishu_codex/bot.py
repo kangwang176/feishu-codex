@@ -103,14 +103,31 @@ def receive(data):
         seen.add(m.message_id)
         jobs.put((uid, m.message_id, json.loads(m.content)["text"].strip()))
 
+def display_name(value):
+    if not isinstance(value,str):
+        return ""
+    return "".join(c for c in value if c.isprintable()).strip()[:100]
+
+
 def suggest_project(target):
-    # A display name is only a suggestion. Never let remote metadata create a path.
+    # Display names need not be valid Windows folder names. Never turn them into paths.
     try:
         import asyncio
         from lark_oapi.channel.bot_identity import fetch_bot_identity
         identity=asyncio.run(fetch_bot_identity(client.config))
         if identity and identity.app_id==app:
-            target.suggestion=validate_name(identity.name)
+            with target.lock:
+                target.robot_name=display_name(identity.name)
+                target.suggestion=validate_name(identity.name)
+    except Exception:
+        pass
+    # Optional tenant information. Never request additional scopes or block pairing.
+    try:
+        from lark_oapi.api.tenant.v2 import QueryTenantRequest
+        result=client.tenant.v2.tenant.query(QueryTenantRequest.builder().build())
+        if result.success():
+            with target.lock:
+                target.organization=display_name(result.data.tenant.name)
     except Exception:
         pass
 

@@ -3,6 +3,7 @@ import json
 import errno
 import os
 import re
+import secrets
 import socket
 import subprocess
 from feishu_codex import RESOURCE_ROOT
@@ -125,6 +126,7 @@ class Console:
         self.slow=threading.BoundedSemaphore(1)
         self.monitor=ActivityMonitor()
         self.handoff=None
+        self.instance=secrets.token_urlsafe(16)
 
     def snapshot(self,b):
         try:
@@ -132,6 +134,7 @@ class Console:
         except OSError:
             boot=None
         result=dict(online=self.connection(),paired=bool(b),startup=boot,trial=self.trial,roles=[],task=None,
+                    instance=self.instance,
                     tray=self.icon_pref.exists() if self.set_icon else None,
                     project=self.bot.work.name,folder=str(self.bot.work),running=False)
         if self.runtime:
@@ -139,6 +142,9 @@ class Console:
         if not b:
             return result
         with b.lock:
+            app=self.bot.app
+            result.update(robotName=b.robot_name,organization=b.organization,robotNote=b.robot_note,
+                          appSuffix=app[-4:] if re.fullmatch(r"cli_[a-zA-Z0-9]{8,}",app) else "")
             result.update(project=b.folder.name,folder=str(b.folder),projectToken=b.project_token,
                           projectSuggestion=b.suggestion,projectChosen=bool(b.projects.active or "dedicated" in b.projects.data))
             if b.projects.active:
@@ -243,6 +249,16 @@ class Console:
                 return self.runtime.cancel()
             if path=="/api/pin":
                 return self.runtime.pin()
+        if path in ("/api/unbind","/api/robot-note"):
+            if data.get("instance")!=self.instance:
+                raise ValueError("后台已切换，请刷新后核对机器人。")
+            if path=="/api/robot-note":
+                if not b:
+                    raise ValueError("请先配对机器人。")
+                b.save_robot_note(data.get("note"))
+                return {"note":b.robot_note}
+            if not self.runtime or not self.runtime.profile.exists():
+                raise ValueError("当前配置没有已保存的绑定。")
         if path in ("/api/exit","/api/restart","/api/unbind") and self.request_exit and data.get("confirmed") is True:
             if b:
                 with b.lock:
