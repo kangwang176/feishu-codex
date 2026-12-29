@@ -38,7 +38,9 @@ def render_png(key):
     states = dict(state_items) or dict.fromkeys(NODES,"idle")
     # The strip shows participants in workflow order. Actual edges, including
     # retries and returns to the main session, are available under 交接.
-    if mode=="审批演练":
+    if mode=="原生协作":
+        roles=["in","原生调度","out"]
+    elif mode=="审批演练":
         roles=["in","gate","out"]
     elif mode=="单会话":
         roles=["in",*(k for k in states if k not in ("in","server","gate","out")

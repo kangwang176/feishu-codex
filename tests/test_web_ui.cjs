@@ -27,6 +27,12 @@ win.eval(fs.readFileSync("web/ui.js","utf8"));
  assert($("exit").disabled); assert.equal($("loaded").textContent,"4");assert.equal($("count").textContent,"4");assert.equal(win.location.hash,"");
  assert.equal($("nodes").children.length,1);
  assert(!$("firstReview").hidden);
+ state.trial=true;state.setup=true;state.paired=false;$("reload").click();await tick();
+ assert(!$("trialNotice").hidden&&!$("setup").hidden&&$("pairing").hidden);
+ state.setup=false;state.pairing=true;$("reload").click();await tick();
+ assert($("setup").hidden&&!$("pairing").hidden);
+ state.pairing=false;state.paired=true;state.trial=false;$("reload").click();await tick();
+ assert($("trialNotice").hidden&&$("pairing").hidden&&$("setup").hidden);
  $("copyExample").click();await tick();assert($("copyNote").textContent.includes("手动"));
  let copied="";
  Object.defineProperty(win.navigator,"clipboard",{value:{writeText:async text=>{copied=text}}});
@@ -86,4 +92,43 @@ win.eval(fs.readFileSync("web/ui.js","utf8"));
 
  }finally{win.close()}
 }
-workspace().then(enrollment).catch(e=>{console.error(e);process.exitCode=1});
+async function firstRobot(){
+ const {win,$,tick,state}=fixture();
+ try{
+  Object.assign(state,{roles:[],paired:false,trial:true,configured:false,setup:true,
+    running:false,online:false,task:null,scanning:false,pairing:false,startup:null});
+  let registered=0,readPin=0;
+  win.localStorage.setItem('feishu-codex.browser.v1','test');
+  win.scrollTo=()=>{};win.confirm=()=>false;
+  win.fetch=async(path,opts)=>{
+   const body=JSON.parse(opts.body);
+   let result={};
+   switch(path){
+    case "/api/access/status": result={authorized:true};break;
+    case "/api/state": result=state;break;
+    case "/api/register":
+     assert.deepEqual(body,{confirmed:true,images:false});registered++;
+     state.scanning=true;state.qr="data:image/png;base64,AAAA";break;
+    case "/api/pin": readPin++;result={pin:"synthetic-pin"};break;
+    default: throw Error(path);
+   }
+   return {ok:true,json:async()=>result};
+  };
+  win.eval(fs.readFileSync("web/ui.js","utf8"));
+  await tick();assert(!$("settings").hidden&&!$("trialNotice").hidden);
+  $("register").click();await tick();assert.equal(registered,0);
+  win.confirm=()=>true;$("register").click();await tick();
+  assert.equal(registered,1);assert(!$("qr").hidden&&$("register").disabled);
+  Object.assign(state,{setup:false,online:true,scanning:false,qr:"",pairing:true});
+  $("reload").click();await tick();
+  assert($("qr").hidden&&!$("pairing").hidden);assert.equal(readPin,0);
+  $("pin").click();await tick();assert.equal($("pinCode").textContent,"synthetic-pin");
+  Object.assign(state,{paired:true,configured:true,pairing:false});
+  $("reload").click();await tick();
+  assert($("setup").hidden&&$("pinCode").hidden&&$("boot").disabled);
+  assert.equal($("pinCode").textContent,"");assert($("bind").textContent.includes("已绑定本人"));
+  assert.equal(registered,1);assert.equal(readPin,1);
+  console.log("OK: trial setup, creation confirmation, QR, explicit pairing, cleanup");
+ }finally{win.close()}
+}
+workspace().then(enrollment).then(firstRobot).catch(e=>{console.error(e);process.exitCode=1});

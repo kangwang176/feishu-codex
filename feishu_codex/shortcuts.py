@@ -10,7 +10,8 @@ ALIASES = {
     "团队": "/agents", "进度": "/status", "交接": "/cards",
     "协作图": "/topology", "停止任务": "/stop", "全部指令": "/help",
 }
-ROUTES = {"协作": "/team", "复核": "/duo", "桌面协作": "/desktop team", "桌面复核": "/desktop duo"}
+ROUTES = {"协作": "/team", "复核": "/duo", "桌面协作": "/desktop team", "桌面复核": "/desktop duo",
+          "原生协作": "/native"}
 # The example is shown on demand. Only the instruction and user input go to Codex.
 TEMPLATES = {
     "报销核算": ("按给出的规定逐项核算可报、自付和合计，检查限额。缺少规定就列出待确认项。",
@@ -34,6 +35,7 @@ def guide(project, roles, current, external):
             lines.append("缺少"+"、".join(missing)+"。先发 /sessions，再按编号绑定。")
     else:
         lines.append("首次复核自动准备两个会话，无需另建机器人。")
+        lines.append("实验功能 · 发「原生协作」看临时分工示例。")
     lines.extend(["", "复核 → 只用主会话和独立复核", EXAMPLE,
                   "", f"协作 → 全员参与（{len(roles)} 人，等同 /team 问题）",
                   "协作：给 15 分钟周会排个议程，检查总时长。",

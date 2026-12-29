@@ -138,3 +138,52 @@ class SetupTests(TestCase):
         with patch("sys.frozen", True, create=True), patch("feishu_codex.desktop.subprocess.Popen") as spawn:
             relaunch()
         self.assertEqual(spawn.call_args.args[0][1:], ["--background", "--restart-wait"])
+
+    def test_trial_restart_keeps_separate_profile(self):
+        with patch("sys.argv",["FeishuCodex.exe","--trial"]),patch("sys.frozen",True,create=True), \
+                patch("feishu_codex.desktop.subprocess.Popen") as spawn:
+            relaunch()
+            self.assertIn("--trial",spawn.call_args.args[0])
+
+    def test_first_pair_welcome_help_and_restore_offline(self):
+        from feishu_codex import bot, vault
+        root=self.rt.bot.root
+        jobs=Mock()
+        jobs.get.side_effect=[("guest","m1","wrong"),("user","m2","test-pin"),
+                              ("guest","m3","帮助"),("user","m4","帮助"),StopIteration]
+        def bind(uid):
+            vault.save(self.rt.profile,"cli_test","synthetic-secret",uid)
+        with patch.multiple(bot,root=root,work=root,app="cli_test",pin="test-pin",jobs=jobs,
+                            bridge=None,notify=Mock(),reply=Mock(),create=True):
+            with self.assertRaises(StopIteration):
+                bot.worker(bind=bind)
+            self.assertEqual([call.args[0] for call in bot.reply.call_args_list],["m2","m4"])
+            self.assertIn("配对成功",bot.reply.call_args_list[0].args[1])
+            self.assertIn("当前项目",bot.reply.call_args_list[1].args[1])
+        restored=Runtime(self.rt.bot)
+        with patch.object(restored,"start") as start:
+            restored.restore()
+            start.assert_called_once_with("cli_test","synthetic-secret","user")
+        self.assertFalse(restored.snapshot()["setup"])
+        self.assertNotIn("synthetic-secret",str(restored.snapshot()))
+
+    def test_trial_does_not_restore_default_binding_or_modify_login_startup(self):
+        from feishu_codex import desktop
+        from feishu_codex.console_web import Console
+        root=self.rt.bot.root
+        self.rt.profile.write_bytes(b"existing")
+        with patch.object(desktop,"DEFAULT_ROOT",root),patch.object(desktop.bot,"root",root), \
+                patch.object(desktop.bot,"notify"),patch.object(desktop.bot,"prepare_project"), \
+                patch.object(desktop,"acquire",return_value=True),patch.object(desktop,"serve") as serve, \
+                patch("sys.executable","FeishuCodex-Trial.exe"),patch("sys.argv",["FeishuCodex-Trial.exe"]):
+            desktop.main()
+            runtime=serve.call_args.args[0]
+            self.assertEqual(runtime.profile,root/"trial"/"binding.dpapi")
+            self.assertTrue(runtime.snapshot()["setup"])
+            self.assertEqual(self.rt.profile.read_bytes(),b"existing")
+        panel=Console(Mock(root=root,bridge=Mock()),lambda:False,trial=True)
+        with patch("feishu_codex.console_web.startup") as startup:
+            self.assertTrue(panel.snapshot(None)["trial"])
+            with self.assertRaises(ValueError):
+                panel.handle("/api/startup",dict(enable=True))
+            startup.assert_not_called()

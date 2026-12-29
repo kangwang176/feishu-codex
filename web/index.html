@@ -7,7 +7,7 @@
 </head>
 <body>
 <aside>
-<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 4.2 α1</small></div></div>
+<div class="brand"><img src="/logo.png" width="37" height="37" alt=""><div>Feishu Codex<small>本机控制台 · 5.0 α1</small></div></div>
 <nav hidden>
 <button data-page="home"><i data-icon="home"></i>工作台</button>
 <button data-page="agents"><i data-icon="users"></i>智能体</button>
@@ -20,6 +20,7 @@
 <main>
 <header><span class="project"><i data-icon="folder"></i>feishu-codex</span><span id="clock"></span><button id="reload" title="刷新状态" aria-label="刷新状态"><i data-icon="reload"></i></button></header>
 <div id="alert" hidden role="alert"></div>
+<article id="trialNotice" hidden><h2>试用配置 · 独立的飞书绑定</h2><p>仍使用本机 Codex 账号和项目。退出后台后打开原来的 FeishuCodex.exe 即可恢复原机器人。</p></article>
 <article id="feishuScope" hidden></article>
 <div id="notice" hidden><button id="accessNotice"></button></div>
 <section id="access">
@@ -80,7 +81,7 @@
 <article><h2>飞书机器人</h2>
 <p id="bind"></p><p id="detail"></p>
 <div id="setup" hidden>
-<p>已有机器人请直接连接。新建前请核对企业身份和同名应用，扫码将申请私聊读取、机器人发消息、消息事件和卡片回调。</p>
+<p>先确认电脑上的 Codex 已登录，再选下面一种方式。已有应用请展开「连接已有的飞书应用」。新建前核对飞书组织和同名应用，扫码会申请私聊读取、机器人发消息、消息事件和卡片回调。</p>
 <label><input type="checkbox" id="images"> 同时申请图片与文件资源权限，用于图形拓扑</label>
 <div class="line"><button id="register" class="primary">扫码创建机器人</button><button id="cancel" hidden>取消扫码</button></div>
 <img id="qr" hidden alt="用飞书扫码确认创建">
@@ -89,7 +90,7 @@
 <label>App Secret<input type="password" autocomplete="off" id="secret"></label>
 <button id="connect">连接飞书</button></details>
 </div>
-<div id="pairing" hidden><p>请核对长连接事件、卡片回调和仅本人可用的发布范围。用本人飞书私聊机器人，单独发送本次配对码。</p>
+<div id="pairing" hidden><p>先确认应用已发布、仅本人可用，消息事件与卡片回调都走长连接。点下方按钮显示配对码，用扫码时的飞书身份找到机器人，单独私聊发送这串码。收到「配对成功」后发「帮助」。</p>
 <button id="pin">显示或隐藏配对码</button><pre hidden id="pinCode"></pre></div>
 <p>凭据在配对后由 Windows 加密保存。审批仅限已绑定的飞书私聊。</p>
 <button id="unbind" hidden>清除凭据并解除绑定</button></article>

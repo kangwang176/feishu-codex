@@ -18,6 +18,8 @@ STATES = {"idle":"未参与", "next":"待执行", "run":"进行中", "wait":"待
 
 
 def node_info(key):
+    if key=="原生调度":
+        return key,"临时会话由 Codex 自行委派。只汇报实际观测到的活动，未观测到时不推断复核通过。"
     return NODES.get(key,(key,"手动创建的项目智能体，按分工处理任务并交接结果。"))
 
 
@@ -38,6 +40,9 @@ class Pipeline:
             if text == "/card":
                 mode = "审批演练"
                 route += ["gate"]
+            elif text.startswith("/native "):
+                mode = "原生协作"
+                route += ["server", "原生调度"]
             else:
                 mode = "双会话" if text.startswith(("/team ","/team! ")) else "单会话"
                 route += ["server"]
@@ -72,6 +77,9 @@ class Pipeline:
         row=self.read()
         if not row:
             return "尚无任务。"
+        if row["mode"]=="原生协作":
+            notes=[msg for _,key,msg in row["events"] if key=="原生调度" and "子智能体" in msg]
+            return "原生协作 · 仅显示 Codex 报告的活动，不生成固定角色交接卡。\n"+(notes[-1] if notes else "尚无活动记录。")
         lines=[f"{t}   {route} · {label}" for t,route,label in row["cards"]]
         return f'任务 #{row["number"]}  ·  {row["mode"]}\n'+("\n".join(lines) or "尚无卡片交接。")
 

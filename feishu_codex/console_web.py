@@ -112,7 +112,8 @@ ACTIVITY={"idle":"空闲","queued":"等待执行","running":"正在处理","unkn
 
 
 class Console:
-    def __init__(self,bot,connection,*,runtime=None,request_exit=None,set_icon=None):
+    def __init__(self,bot,connection,*,runtime=None,request_exit=None,set_icon=None,trial=False):
+        self.trial=trial
         self.bot=bot
         self.connection=connection
         self.runtime=runtime
@@ -125,10 +126,10 @@ class Console:
 
     def snapshot(self,b):
         try:
-            boot=startup()
+            boot=None if self.trial else startup()
         except OSError:
             boot=None
-        result=dict(online=self.connection(),paired=bool(b),startup=boot,roles=[],task=None,
+        result=dict(online=self.connection(),paired=bool(b),startup=boot,trial=self.trial,roles=[],task=None,
                     tray=self.icon_pref.exists() if self.set_icon else None,
                     project=self.bot.work.name,folder=str(self.bot.work),running=False)
         if self.runtime:
@@ -230,6 +231,8 @@ class Console:
         if not b:
             raise ValueError("请先在连接与设置中完成配对。")
         if path=="/api/startup" and type(data.get("enable")) is bool:
+            if self.trial:
+                raise ValueError("试用配置不修改 Windows 登录启动项。")
             return {"startup":startup(data["enable"])}
         if path=="/api/project":
             folder=self.bot.ensure_project()

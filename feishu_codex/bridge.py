@@ -19,12 +19,14 @@ from feishu_codex.model_menu import ModelMenu
 from feishu_codex.flow_card import FlowCard
 from feishu_codex.receipts import Receipts, permission_status
 from feishu_codex.shortcuts import expand, guide
+from feishu_codex.native import NativeServer, NativeUnavailable
 
 HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
 
 发「复核：问题」只用主会话和独立复核，发「协作：问题」让全员参与。
 发「模板」看办公示例。发「帮助」看当前项目。
+原生协作：问题（实验，仅专用项目。临时会话请求 Codex 自行分工，消耗额度，不复用固定角色。）
 /duo 问题（双人复核） · /desktop duo 问题（桌面复核，需确认）
 /pair 角色名 问题（指定一位自建成员起草，独立复核）
 /live team 问题（仅当 /live 显示全员已加载时使用）
@@ -547,6 +549,8 @@ class Bridge:
         if project_cmd or (managing and cmd not in ("/status","/help","/stop")):
             return self.bot.reply(mid,"请等当前任务或成员操作结束再试。")
         if scoped:
+            if cmd=="/native":
+                return self.bot.reply(mid,"原生协作只支持专用项目。未投递，请先发 /use default 返回。")
             if cmd=="/agents":
                 return self.bot.reply(mid,self.projects.describe())
             if cmd in ("/new","/archive","/live","共享状态","/model","/models","/effort","/team!"):
@@ -593,7 +597,12 @@ class Bridge:
             return self.send_card(mid,card("协作卡片 · 交接记录",self.flow.card_summary()))
         if text=="/stop":
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
-        if cmd in ("/live","/desktop"):
+        if cmd=="/native":
+            args=text.split(maxsplit=1)
+            if len(args)!=2 or len(args[1])>6000:
+                return self.bot.reply(mid,"请发送「原生协作：问题」，正文限 1 到 6000 字。未发起任务。")
+            text="/native "+args[1]
+        elif cmd in ("/live","/desktop"):
             parts=text.split(maxsplit=2)
             if len(parts)!=3 or parts[1] not in ("ask","team","pair","duo"):
                 return self.bot.reply(mid,f"用法 {cmd} ask 问题、{cmd} duo 问题、{cmd} team 问题 或 {cmd} pair 角色名 问题。")
@@ -708,6 +717,19 @@ class Bridge:
         scope=self.projects if not web_role and self.projects.active else None
         if scope and not text.startswith("/desktop "):
             raise WrongProject()
+        if text.startswith("/native "):
+            if web_role or ensure_project()!=self.folder:
+                raise WrongProject()
+            with self.start_lock:
+                if self.server:
+                    raise NativeUnavailable()
+                self.server=engine=NativeServer(self.bot.codex_path(),self.folder)
+            def report(note):
+                self.phase="原生协作 · "+note
+                self.flow.step("原生调度",note)
+            report("检查临时会话与原生子智能体功能")
+            return engine.run_native(text.removeprefix("/native "),self.sid() or self.sid("review"),
+                                     report,self.stopped)
         roster=scope or self.agents
         state_for=(lambda k:k) if scope else self.state
         sid_for=(lambda k:scope.team["links"][k]["id"]) if scope else self.sid
@@ -840,8 +862,12 @@ class Bridge:
                     return
                 self.bot.reply(mid,("已切到"+self.switched_to+"，请重新发送问题。") if self.switched_to else stopped_msg)
                 return
-            if isinstance(err,InvalidCard):
+            if isinstance(err,NativeUnavailable):
+                reason="未通过临时会话、只读权限或原生子智能体功能检查。未改用固定角色。"
+            elif isinstance(err,InvalidCard):
                 reason="协作卡格式无效或过长，已停止，未自动通过。"
+            elif isinstance(err,WrongProject) and text.startswith("/native "):
+                reason="无法唯一确认专用项目。请核对项目和原绑定。若是首次配对，请先发一条普通问题，收到回答后再试。"
             elif isinstance(err,WrongProject):
                 reason="项目、会话或目录不符，已停止。请核对原绑定。"
             elif isinstance(err,WriterBusy):
@@ -855,6 +881,8 @@ class Bridge:
                 reason=str(err)
             elif isinstance(err,live.DifferentHome):
                 reason="共享服务数据目录不符或无法核实，未发起任务。"
+            elif text.startswith("/native "):
+                reason="原生任务未完成，请核对 Codex CLI 版本、登录和额度。未自动重发或切换到固定角色。"
             elif text.startswith("/live "):
                 reason="共享接续未完成，未自动重发。请发 /live 检查，并在电脑端核对会话记录。"
             elif text.startswith("/desktop "):

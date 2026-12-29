@@ -348,7 +348,7 @@ class Server:
             except (OSError,RuntimeError,queue.Empty):
                 self.close()
 
-    def turn(self,sid,prompt,review,progress,stopped,output_schema=None,settings=None):
+    def turn(self,sid,prompt,review,progress,stopped,output_schema=None,settings=None,*,observe=None):
         opts={"outputSchema":output_schema} if output_schema else {}
         if settings:
             opts.update(model=settings["model"],effort=settings["effort"])
@@ -396,6 +396,8 @@ class Server:
                 if p.get("turnId")!=tid:
                     continue
                 item=p.get("item",{})
+                if observe and method in ("item/started","item/completed"):
+                    observe(method,item)
                 if method=="item/started":
                     if item.get("type")=="fileChange":
                         previews[item["id"]]=item.get("changes")

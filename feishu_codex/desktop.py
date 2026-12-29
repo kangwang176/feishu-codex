@@ -8,6 +8,7 @@ import queue
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 if sys.stdout is None:
     sys.stdout=open(os.devnull,"w",encoding="utf-8")
@@ -17,7 +18,13 @@ if sys.stderr is None:
 from feishu_codex import bot
 from feishu_codex import tray
 from feishu_codex.assistant_runtime import Runtime
-from feishu_codex.console_web import WebServer,Console
+from feishu_codex.console_web import WebServer,Console,PORT
+
+DEFAULT_ROOT = bot.root
+
+
+def trial_mode():
+    return "--trial" in sys.argv or Path(sys.executable).name.casefold()=="feishucodex-trial.exe"
 
 
 def message(text,confirm=False):
@@ -59,6 +66,8 @@ def relaunch():
     cmd=[sys.executable]
     if not getattr(sys,"frozen",False):
         cmd.extend(["-m", "feishu_codex.desktop"])
+    if trial_mode():
+        cmd.append("--trial")
     subprocess.Popen(cmd+["--background","--restart-wait"],
                      env={**os.environ,"PYINSTALLER_RESET_ENVIRONMENT":"1"},
                      creationflags=subprocess.CREATE_NO_WINDOW,close_fds=True)
@@ -92,11 +101,13 @@ def serve(runtime,events):
         except ValueError:
             message("仍有任务在处理，请等任务结束后再退出。")
 
-    icon=tray.Tray(open_console,quit_tray)
+    trial=trial_mode()
+    icon=tray.Tray(open_console,quit_tray,tray.CLASS+".trial" if trial else tray.CLASS)
     panel=Console(bot,lambda:runtime.online,runtime=runtime,request_exit=finish,
-                  set_icon=lambda v:events.put("show" if v else "hide"))
+                  set_icon=lambda v:events.put("show" if v else "hide"),trial=trial)
     try:
-        web=WebServer(panel,confirm=authorize,tls=local_tls.context(bot.root),fallback=True)
+        web=WebServer(panel,port=PORT+1 if trial else PORT,confirm=authorize,
+                      tls=local_tls.context(DEFAULT_ROOT),fallback=True)
     except (OSError,ValueError):
         icon.close()
         message("无法启动控制台。请检查 Windows 用户、HTTPS 证书、授权文件和本机网络设置。")
@@ -138,7 +149,6 @@ def self_test():
     from feishu_codex.mission import graph_key,render_png
     from feishu_codex.assistant_runtime import qr_image
     from feishu_codex.browser_access import Access
-    from pathlib import Path
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
     from http.client import HTTPConnection
@@ -199,10 +209,12 @@ def main():
         if restarting:
             message("旧后台尚未退出，未重复连接。请稍后双击打开控制台。")
             return 1
-        if not tray.restore_existing():
-            message("后台已启动，请稍后再次双击打开网页控制台。")
+        if not tray.restore_existing(tray.CLASS+".trial" if trial_mode() else tray.CLASS):
+            message("已有后台运行。如果正在切换正式和试用配置，请在当前网页「连接与设置」中退出后台，再打开所需版本。无需解除绑定。")
         return 0
     try:
+        if trial_mode():
+            bot.root=DEFAULT_ROOT/"trial"
         bot.prepare_project()
         return serve(Runtime(bot),queue.Queue())
     except OSError:

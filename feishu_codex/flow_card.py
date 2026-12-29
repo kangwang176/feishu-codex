@@ -46,7 +46,7 @@ def render(row, token, focus="", run="", pending=None, stopping=False, image_key
         status = "正在停止" if stopping and row["end"] is None else STATES[state]
         _, _, note = row["events"][-1]
         top = f"{node_info(current)[0]} · {status}"
-        if state in ("fail","stop","wait","busy"):
+        if state in ("fail","stop","wait","busy") or row["mode"]=="原生协作":
             top += "\n"+note
     else:
         top = "等待任务 · 自动更新 20 分钟"

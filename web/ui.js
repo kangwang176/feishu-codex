@@ -164,6 +164,7 @@ function list(id,rows){
 }
 function render(s){
  state=s;
+ $("trialNotice").hidden=!s.trial;
  $("clock").textContent="更新于 "+new Date().toLocaleTimeString("zh-CN",{hour12:false});
  settings(s);
  $("dot").className="up";
