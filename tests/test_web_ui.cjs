@@ -1,6 +1,6 @@
 // Optional offline browser regression. Run from the repository root.
 // npm install --prefix build/ui-test jsdom@26.1.0
-// node test_web_ui.cjs
+// node tests/test_web_ui.cjs
 const {JSDOM}=require("../build/ui-test/node_modules/jsdom"),fs=require("fs"),assert=require("node:assert/strict");
 
 function fixture(){
@@ -26,6 +26,16 @@ win.eval(fs.readFileSync("web/ui.js","utf8"));
  await tick();
  assert($("exit").disabled); assert.equal($("loaded").textContent,"4");assert.equal($("count").textContent,"4");assert.equal(win.location.hash,"");
  assert.equal($("nodes").children.length,1);
+ assert(!$("firstReview").hidden);
+ $("copyExample").click();await tick();assert($("copyNote").textContent.includes("手动"));
+ let copied="";
+ Object.defineProperty(win.navigator,"clipboard",{value:{writeText:async text=>{copied=text}}});
+ $("copyExample").click();await tick();
+ assert(copied.startsWith("复核：")&&copied.includes("73"));
+ assert(!calls.some(([p])=>p==="/api/submit"));
+ state.feishuProject="其他项目";state.feishuRoles=[];$("reload").click();await tick();
+ assert($("firstReview").hidden);
+ state.feishuProject="";$("reload").click();await tick();
  $("stop").click();await tick();assert(calls.some(([p,d])=>p==="/api/stop"&&d.number===9));
  state.running=false;$("reload").click();await tick();
  doc.querySelector('[data-page="agents"]').click();assert.equal($("roster").children.length,4);

@@ -117,7 +117,7 @@ class Projects:
         for k,name in self.roles.items():
             link=self.team["links"][k]
             rows.append(("● " if k==self.current else "○ ")+name+" · "+link["title"]+" · "+code("S",link["id"]))
-        return "\n".join(rows)+("\n/switch 角色名 切换，/team 问题 协作。" if self.roles else "\n尚未绑定。发 /sessions 查看。")
+        return "\n".join(rows)+("\n/switch 角色名 切换。发「复核：问题」用主会话和独立复核，发「协作：问题」让全员参与。" if self.roles else "\n尚未绑定。发 /sessions 查看。")
 
     def verify(self,reader):
         projects=catalog(reader)

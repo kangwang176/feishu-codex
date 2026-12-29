@@ -8,7 +8,7 @@
 
 ## 安装与验收步骤
 
-用户要求安装本项目时，先读 README.md。只在此仓库内建立 .venv。已有可用环境时复用。无需 SSH、云服务器、代理配置或 OpenAI API Key。
+用户要求安装本项目时，先读 README.md 和 docs/manual.md。详细配置和安装步骤在手册中。只在此仓库内建立 .venv。已有可用环境时复用。无需 SSH、云服务器、代理配置或 OpenAI API Key。
 
 安装、后台工作目录、网页工作台和新建会话使用专用 Codex 项目 feishu-codex。固定目录为 %USERPROFILE%\Documents\Codex\feishu-codex，父目录有联接时使用解析后的实际路径。使用项目接口按目录复用或登记，禁止以下载目录、源码仓库或其他项目作为后台工作目录。用 codex app 打开该路径，核对 project/list 和按 projectId 查询的 thread/list。后台登记和用户侧栏可见性分别验证，禁止直接改写 Codex 内部数据库。
 

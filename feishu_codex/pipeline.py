@@ -41,7 +41,10 @@ class Pipeline:
             else:
                 mode = "双会话" if text.startswith(("/team ","/team! ")) else "单会话"
                 route += ["server"]
-                if text.startswith("/pair "):
+                if text.startswith("/duo "):
+                    mode="双人复核"
+                    route+=["main","review"]
+                elif text.startswith("/pair "):
                     mode="指定复核"
                     route += [text.split(" ",2)[1],"review"]
                 elif mode == "双会话":

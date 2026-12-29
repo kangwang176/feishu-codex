@@ -86,6 +86,22 @@ class MultiProjectTests(TestCase):
         self.send("/use default")
         self.assertIsNone(self.b.flow.read())
 
+    def test_chinese_review_requires_every_binding_and_owner_confirmation(self):
+        self.assertIn("缺少",self.send("帮助"))
+        self.assertIn("报销核算",self.send("模板"))
+        self.bind()
+        self.assertIn("请先",self.send("复核：6*7"))
+        self.bind(1,"独立复核")
+        self.bind(3,"专员")
+        self.assertIn("桌面队列",self.send("帮助"))
+        self.approve=False
+        self.assertIn("未投递",self.send("复核：6*7"))
+        self.assertFalse(self.sends)
+        self.approve=True
+        self.assertIn("42",self.send("复核：6*7"))
+        self.assertEqual(self.sends,[self.ids[0],self.ids[1],self.ids[0]])
+        self.assertNotIn("专员",self.b.flow.read()["route"])
+
     def test_private_title_search_and_foreign_id(self):
         result=self.send("/sessions demo")
         self.assertNotIn("PRIVATE",result)

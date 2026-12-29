@@ -173,6 +173,7 @@ function render(s){
  $("loaded").textContent=s.roles.filter(r=>r.owner==="desktop").length;
  $("folder").textContent=s.folder;
  $("feishuScope").hidden=!s.feishuProject;
+ $("firstReview").hidden=!s.paired||!!s.feishuProject;
  $("feishuScope").textContent=s.feishuProject?"飞书当前项目 · "+s.feishuProject+" ｜ "+(s.feishuRoles.join("、")||"未绑定")+"。网页工作台和聊天记录仍使用 feishu-codex。飞书发 /use default 可返回。":"";
  $("bind").textContent=(s.paired?"已绑定本人":s.configured?"已保存绑定":"尚未配对")+(s.receipt?" · "+s.receipt:"");
  $("boot").checked=!!s.startup;$("boot").disabled=s.startup==null||!s.paired;
@@ -196,6 +197,14 @@ function render(s){
  }
  list("cards",t?.cards);list("events",t?.events);list("recent",t?.events.slice(-3));
 }
+$("copyExample").onclick=async()=>{
+ try{
+  await navigator.clipboard.writeText($("exampleText").textContent);
+  $("copyNote").textContent="已复制。粘贴到飞书机器人私聊，核对后发送。";
+ }catch{
+  $("copyNote").textContent="浏览器未允许复制，请手动选中上面的示例文字。";
+ }
+};
 async function refresh(){
  if(loading||exiting)return;loading=true;
  try{

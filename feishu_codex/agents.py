@@ -44,7 +44,7 @@ class Agents:
         for k,label in self.roles.items():
             duty=self.members[k]["duty"] if k in self.members else ("调度与汇总" if k=="main" else "独立检查")
             lines.append(("● " if k==self.current else "○ ")+label+" · "+duty)
-        return "\n".join(lines)+"\n\n/switch 名称 切换私聊，/team 问题 全员协作。"
+        return "\n".join(lines)+"\n\n● 是当前私聊对象。发 /switch 名称 切换。\n复核：问题 → 只用主会话和独立复核\n协作：问题 → 全员参与"
 
     def resolve(self,name):
         for k,label in self.roles.items():
@@ -102,7 +102,7 @@ class Agents:
             server.turn(sid,"这是新会话的初始化。只回复「就绪」，禁止使用工具和创建子任务。",
                         lambda _:False,lambda _:None,stopped)
             server.rpc("thread/name/set",threadId=sid,name="飞书 · "+name)
-            return "已创建并切换到 "+name+"。发 /agents 查看，发 /team 加问题开始协作。"
+            return "已创建并切换到 "+name+"。发「团队」查看名单，发「协作：问题」让全员参与。"
         finally:
             try:
                 server.rpc("thread/unsubscribe",threadId=sid)

@@ -60,6 +60,7 @@ def safe_log(record):
 sdk_logger.addFilter(safe_log)
 
 from feishu_codex.bridge import Bridge, feedback
+from feishu_codex.shortcuts import WELCOME
 from feishu_codex.server import Server
 bridge = None
 
@@ -117,7 +118,7 @@ def worker(owner=None, bind=None):
                 owner = uid
                 bridge = Bridge(sys.modules[__name__],uid)
                 notify("paired")
-                reply(mid, "配对成功。直接发问题即可，发「帮助」看示例，发「置顶说明」把指南存到 Pin 列表。")
+                reply(mid, WELCOME)
             elif owner == uid and text and text != pin:
                 bridge.submit(mid,text)
         except ObtainAccessTokenException as err:

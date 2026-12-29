@@ -139,6 +139,16 @@ class QueueTests(TestCase):
         self.assertFalse(self.messages)
         self.assertIn("未投递",self.b.bot.reply.call_args.args[1])
 
+    def test_desktop_review_shortcut_ignores_unloaded_custom_member(self):
+        self.b.agents.members["专员"]=dict(duty="未加载")
+        self.submit("桌面复核：验算",False)
+        self.assertFalse(self.messages)
+        self.submit("桌面复核：验算")
+        self.assertEqual([m["threadId"] for m in self.messages],
+                         [self.b.sid(),self.b.sid("review"),self.b.sid()])
+        self.assertEqual(self.b.flow.read()["mode"],"双人复核")
+        self.assertTrue(self.b.flow.read()["desktop"])
+
     def test_preflight_fails_for_other_writer_or_queued_work(self):
         self.owner.side_effect=[123,124]
         with self.assertRaises(HandoffError):

@@ -18,11 +18,14 @@ from feishu_codex.exchange import collaborate, InvalidCard
 from feishu_codex.model_menu import ModelMenu
 from feishu_codex.flow_card import FlowCard
 from feishu_codex.receipts import Receipts, permission_status
+from feishu_codex.shortcuts import expand, guide
 
 HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
 
-试试团队协作（复制一行发送）
+发「复核：问题」只用主会话和独立复核，发「协作：问题」让全员参与。
+发「模板」看办公示例。发「帮助」看当前项目。
+/duo 问题（双人复核） · /desktop duo 问题（桌面复核，需确认）
 /pair 角色名 问题（指定一位自建成员起草，独立复核）
 /live team 问题（仅当 /live 显示全员已加载时使用）
 /desktop pair 角色名 问题（用已打开的 Windows 会话，按桌面权限执行，需确认）
@@ -53,7 +56,7 @@ HELP = """Feishu Codex · 使用说明
 /archive 研究员  归档该自建角色，谨慎使用
 
 /card  演练审批，不执行命令
-发「帮助」或 /help 重看，发「置顶说明」存到会话 Pin 列表。"""
+发「全部指令」或 /help 重看，发「置顶说明」存到会话 Pin 列表。"""
 
 
 def action_row(token,actions):
@@ -210,7 +213,7 @@ class Bridge:
             if self.projects.active:
                 info=self.projects.describe()+"\n"+self.phase+"\n"+self.flow.summary()+"\n沿用桌面模型与权限。"
         info+="\n"+self.receipts.describe()+" · /receipt 查权限"
-        self.send_card(mid,card("流水线拓扑 · 任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
+        self.send_card(mid,card("任务进度",info,run,[("stop","停止本次任务","danger")] if run else []))
 
     def binding_status(self):
         roles=self.agents.roles
@@ -279,7 +282,10 @@ class Bridge:
         key=secrets.token_urlsafe(20)
         body=label+" · "+message
         if team:
-            body+="\n团队任务需要全部成员，不能跳过该角色。"
+            body+="\n本次任务需要该角色，不能跳过。"
+            row=self.flow.read()
+            if row and row["mode"]=="双人复核":
+                body+="\n如果主会话和独立复核都已在 Windows Codex 打开并空闲，可停止等待，等任务结束后发「桌面复核：问题」。"
         elif options:
             body+="\n可切换到下列暂未占用的角色。切换会停止本次等待，原问题不会转发，请在切换后重发。"
         else:
@@ -513,6 +519,15 @@ class Bridge:
         text=text.strip()
         if text.startswith("／"):
             text="/"+text[1:]
+        text,local_reply=expand(text)
+        if local_reply:
+            return self.bot.reply(mid,local_reply)
+        if text in ("帮助","使用说明","菜单"):
+            with self.lock:
+                external=bool(self.projects.active)
+                roster=self.projects if external else self.agents
+                help_text=guide(self.projects.title,roster.roles,roster.current,external)
+            return self.bot.reply(mid,help_text)
         cmd=text.split(maxsplit=1)[0] if text else ""
         prefixes=("/new","/archive","/switch","/agents","/team","/bind","/unlink","/use","/projects","/sessions")
         if cmd.startswith(prefixes) and cmd not in (*prefixes,"/team!"):
@@ -536,10 +551,10 @@ class Bridge:
                 return self.bot.reply(mid,self.projects.describe())
             if cmd in ("/new","/archive","/live","共享状态","/model","/models","/effort","/team!"):
                 return self.bot.reply(mid,"其他项目只接续桌面会话。用 /bind、/switch、/unlink 管理，/use default 返回。")
-            if cmd in ("/team","/pair"):
+            if cmd in ("/team","/pair","/duo"):
                 text="/desktop "+text[1:]
                 cmd="/desktop"
-            elif not cmd.startswith("/") and text not in ("帮助","使用说明","置顶说明","回执诊断"):
+            elif not cmd.startswith("/") and text not in ("置顶说明","回执诊断"):
                 text="/desktop ask "+text
                 cmd="/desktop"
         roster=self.projects if scoped else self.agents
@@ -560,7 +575,7 @@ class Bridge:
             return
         if text=="置顶说明":
             return self.pin_guide(mid)
-        if text in ("/help","帮助","使用说明"):
+        if text=="/help":
             return self.bot.reply(mid,HELP)
         if text=="/status":
             return self.control(mid)
@@ -580,8 +595,8 @@ class Bridge:
             return self.bot.reply(mid,"已请求停止" if self.stop() else "当前没有运行中的任务")
         if cmd in ("/live","/desktop"):
             parts=text.split(maxsplit=2)
-            if len(parts)!=3 or parts[1] not in ("ask","team","pair"):
-                return self.bot.reply(mid,f"用法 {cmd} ask 问题、{cmd} team 问题 或 {cmd} pair 角色名 问题。")
+            if len(parts)!=3 or parts[1] not in ("ask","team","pair","duo"):
+                return self.bot.reply(mid,f"用法 {cmd} ask 问题、{cmd} duo 问题、{cmd} team 问题 或 {cmd} pair 角色名 问题。")
             if cmd=="/desktop" and (len(text)>1200 or any(c in text for c in '\u202e\u202d\u2066\u2067\u2068\u2069')):
                 return self.bot.reply(mid,"桌面指令请限制在 1200 字内，且不使用双向控制符。")
             if parts[1]=="pair":
@@ -595,20 +610,20 @@ class Bridge:
             if len(parts)!=3 or parts[1] not in self.agents.members:
                 return self.bot.reply(mid,"用法 /pair 自建角色名 问题。发 /agents 查看成员。")
             text=" ".join(parts)
-        elif cmd in ("/team","/team!") and len(text.split(maxsplit=1))==2:
+        elif cmd in ("/team","/team!","/duo") and len(text.split(maxsplit=1))==2:
             text=" ".join(text.split(maxsplit=1))
-        elif cmd in ("/team","/team!"):
-            return self.bot.reply(mid,"请在 /team 后面加空格和问题。")
+        elif cmd in ("/team","/team!","/duo"):
+            return self.bot.reply(mid,f"请在 {cmd} 后面加空格和问题。")
         elif cmd.startswith("/") and text!="/card":
             return self.bot.reply(mid,"指令未识别，请检查空格或发送「帮助」。未执行任务。")
         with self.lock:
             busy=self.managing or bool(self.run_id) or scoped!=self.projects.active
             if not busy:
                 if scoped and cmd=="/desktop":
-                    required={"team":["main","review"],"pair":["review",parts[2].split()[0]],
+                    required={"team":["main","review"],"duo":["main","review"],"pair":["review",parts[2].split()[0]],
                               "ask":[roster.current]}[parts[1]]
                     if not all(k in roster.roles for k in required):
-                        return self.bot.reply(mid,"请先用 /sessions 和 /bind 绑定参与者。全员协作需要主会话和独立复核。")
+                        return self.bot.reply(mid,"请先用 /sessions 和 /bind 绑定参与者。双人复核和全员协作需要主会话和独立复核。发「帮助」查看当前项目。")
                 self.run_id=secrets.token_urlsafe(20)
                 self.stopped.clear()
                 self.phase="准备中"
@@ -616,7 +631,7 @@ class Bridge:
                 self.flow.begin("/"+route if route else text,roster.members,roster.current,
                                 desktop=cmd=="/desktop",project=self.projects.title if scoped else "")
         if busy:
-            self.bot.reply(mid,"上一条仍在处理。本条未排队，请用 /status 查看进度。")
+            self.bot.reply(mid,"上一条仍在处理。本条未排队，发「进度」或 /status 查看，结束后再发。")
             return
         threading.Thread(target=self.execute,args=(mid,text,self.models.snapshot()),daemon=True).start()
         if text!="/card":
@@ -698,7 +713,7 @@ class Bridge:
         sid_for=(lambda k:scope.team["links"][k]["id"]) if scope else self.sid
         if text.startswith("/live ask "):
             return self.run_live(text.removeprefix("/live ask "))
-        shared=text.startswith(("/live team ","/live pair "))
+        shared=text.startswith(("/live team ","/live pair ","/live duo "))
         desktop=text.startswith("/desktop ")
         if desktop:
             text="/"+text.removeprefix("/desktop ")
@@ -719,7 +734,9 @@ class Bridge:
                 self.server=engine=live.LiveServer(self.bot.codex_path(),self.folder)
         else:
             engine=self.engine()
-        team=text.startswith(("/team ","/team! "))
+        duo=text.startswith("/duo ")
+        team=duo or text.startswith(("/team ","/team! "))
+        members={} if duo else roster.members
         pair=text.startswith("/pair ")
         if pair:
             _,author,question=text.split(" ",2)
@@ -727,7 +744,7 @@ class Bridge:
                 raise MissingRecord()
             roles=[author,"review"]
         else:
-            roles=["main",*roster.members,"review"] if team else [web_role or roster.current]
+            roles=["main",*members,"review"] if team else [web_role or roster.current]
         participants=[(roster.roles[k],state_for(k)) for k in roles]
         notified=set()
 
@@ -774,7 +791,7 @@ class Bridge:
                 state=self.state(role)
                 return engine.handoff(engine.reserved[state],state,"仅做文字协作，不调用工具或读取文件。\n"+msg,
                                       self.stopped,progress,schema)
-            authorize=(lambda p:False) if schema or pair or web_role else (lambda p:self.approval(mid,p))
+            authorize=(lambda p:False) if schema or pair or duo or web_role else (lambda p:self.approval(mid,p))
             return engine.ask(msg,self.state(role),authorize,progress,self.stopped,schema,settings.get(role))
         def decide(proposal):
             return False if web_role else self.approval(mid,proposal=proposal)
@@ -782,7 +799,7 @@ class Bridge:
             return collaborate(question,ask,self.flow,self.stopped,decide,author=author)
         if team:
             return collaborate(text.split(" ",1)[1].strip(),ask,self.flow,self.stopped,
-                decide,text.startswith("/team! "),roster.members)
+                decide,text.startswith("/team! "),members)
         else:
             return ask(roles[0],text.removeprefix("/ask ") if desktop else text)
 
@@ -850,7 +867,7 @@ class Bridge:
                         "thread/resume":"恢复会话失败，原记录保留。","turn/start":"未能启动本轮任务。",
                         "No final answer":"Codex 未返回完整答案。"}[err.args[0]]
             else:
-                reason="本阶段未完成，请在助手中查看流水线拓扑。"
+                reason="本阶段未完成，发「进度」或在网页查看「任务拓扑」。"
             self.flow.finish("fail",reason)
             self.bot.notify("failed")
             if web_role:
