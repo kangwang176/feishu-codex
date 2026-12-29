@@ -1,11 +1,11 @@
 """Windows notification-area icon on the background message thread."""
 import ctypes as c
 from ctypes import wintypes as w
-from pathlib import Path
 from collections import deque
+from feishu_codex import RESOURCE_ROOT
 
 
-ICON = Path(__file__).with_name("assets") / "feishu-codex.ico"
+ICON = RESOURCE_ROOT / "assets" / "feishu-codex.ico"
 USER = c.WinDLL("user32", use_last_error=True)
 SHELL = c.WinDLL("shell32", use_last_error=True)
 KERNEL = c.WinDLL("kernel32", use_last_error=True)

@@ -5,18 +5,18 @@ import uuid
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock
-from agents import Agents
-from server import Server, MissingRecord, WrongProject
-from exchange import collaborate
-from pipeline import Pipeline
-from mission import render_png,graph_key
-from flow_card import render
-from model_menu import ModelMenu
+from feishu_codex.agents import Agents
+from feishu_codex.server import Server, MissingRecord, WrongProject
+from feishu_codex.exchange import collaborate
+from feishu_codex.pipeline import Pipeline
+from feishu_codex.mission import render_png,graph_key
+from feishu_codex.flow_card import render
+from feishu_codex.model_menu import ModelMenu
 
 
 class AgentTests(TestCase):
     def test_malformed_command_never_enters_main(self):
-        from bridge import Bridge
+        from feishu_codex.bridge import Bridge
         b=Mock()
         for command in ("/new研究员负责提出方案","/switch研究员","/team!任务","／new风控员"):
             Bridge.submit(b,"test",command)

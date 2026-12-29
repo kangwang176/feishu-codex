@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from server import Server, WrongProject, MissingRecord
+from feishu_codex.server import Server, WrongProject, MissingRecord
 from websockets.client import ClientProtocol
 from websockets.frames import Frame, Opcode
 from websockets.protocol import OPEN

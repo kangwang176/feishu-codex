@@ -1,7 +1,7 @@
 // Optional offline browser regression. Run from the repository root.
 // npm install --prefix build/ui-test jsdom@26.1.0
 // node test_web_ui.cjs
-const {JSDOM}=require("./build/ui-test/node_modules/jsdom"),fs=require("fs"),assert=require("node:assert/strict");
+const {JSDOM}=require("../build/ui-test/node_modules/jsdom"),fs=require("fs"),assert=require("node:assert/strict");
 
 function fixture(){
 const dom=new JSDOM(fs.readFileSync("web/index.html","utf8"),{url:"http://127.0.0.1:19510/",runScripts:"outside-only",pretendToBeVisual:true});

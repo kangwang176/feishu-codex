@@ -6,8 +6,8 @@ from hashlib import sha256
 from time import monotonic, sleep
 
 from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
-from pipeline import NODES, STATES, node_info
-from mission import graph_key, idle_states, upload
+from feishu_codex.pipeline import NODES, STATES, node_info
+from feishu_codex.mission import graph_key, idle_states, upload
 
 THEME = dict(done="green", wait="orange", busy="orange", fail="red", stop="grey")
 

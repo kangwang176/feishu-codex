@@ -3,7 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import os
 import json
-import local_tls
+from feishu_codex import local_tls
 import queue
 import subprocess
 import sys
@@ -14,10 +14,10 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr=sys.stdout
 
-import bot
-import tray
-from assistant_runtime import Runtime
-from console_web import WebServer,Console
+from feishu_codex import bot
+from feishu_codex import tray
+from feishu_codex.assistant_runtime import Runtime
+from feishu_codex.console_web import WebServer,Console
 
 
 def message(text,confirm=False):
@@ -58,7 +58,7 @@ def acquire(restarting):
 def relaunch():
     cmd=[sys.executable]
     if not getattr(sys,"frozen",False):
-        cmd.append(os.path.abspath(__file__))
+        cmd.extend(["-m", "feishu_codex.desktop"])
     subprocess.Popen(cmd+["--background","--restart-wait"],
                      env={**os.environ,"PYINSTALLER_RESET_ENVIRONMENT":"1"},
                      creationflags=subprocess.CREATE_NO_WINDOW,close_fds=True)
@@ -134,10 +134,10 @@ def serve(runtime,events):
 
 
 def self_test():
-    from verify_desktop import verify
-    from mission import graph_key,render_png
-    from assistant_runtime import qr_image
-    from browser_access import Access
+    from feishu_codex.verify_desktop import verify
+    from feishu_codex.mission import graph_key,render_png
+    from feishu_codex.assistant_runtime import qr_image
+    from feishu_codex.browser_access import Access
     from pathlib import Path
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace

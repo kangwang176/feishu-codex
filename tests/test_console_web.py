@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock,patch
 
-from bridge import Bridge
-from console_web import Console,FILES,WebServer
-from server import Server
+from feishu_codex.bridge import Bridge
+from feishu_codex.console_web import Console,FILES,WebServer
+from feishu_codex.server import Server
 
 
 class ConsoleTests(TestCase):
@@ -63,7 +63,7 @@ class ConsoleTests(TestCase):
             code,body=self.request(path)
             self.assertEqual(code,200)
             self.assertNotIn(self.token.encode(),body)
-        for path in ["/api/state","/../desktop.py","/web/ui.js"]:
+        for path in ["/api/state","/../desktop.py","/feishu_codex/desktop.py","/web/ui.js"]:
             self.assertEqual(self.request(path)[0],404)
         code,raw=self.request("/api/state",{})
         self.assertEqual(code,200)
@@ -120,7 +120,7 @@ class ConsoleTests(TestCase):
     def test_exclusive_binding_and_no_token_in_url(self):
         with self.assertRaises(OSError):
             WebServer(self.panel,port=self.http.server_port)
-        with patch("console_web.os.startfile") as launch:
+        with patch("feishu_codex.console_web.os.startfile") as launch:
             self.http.open()
             launch.assert_called_once_with("http://"+self.http.host+"/")
 
@@ -138,14 +138,14 @@ class ConsoleTests(TestCase):
 
     def test_split_activity_owner_and_missing_snapshot(self):
         self.panel.monitor.snapshot.return_value={self.b.sid():("idle",False)}
-        with patch("console_web.owner_kind",side_effect=["desktop","external"]):
+        with patch("feishu_codex.console_web.owner_kind",side_effect=["desktop","external"]):
             main,review=self.panel.snapshot(self.b)["roles"]
         self.assertEqual((main["ownerLabel"],main["status"]),("桌面已加载","空闲"))
         self.assertEqual((review["ownerLabel"],review["status"]),("其他程序占用","检查中"))
 
     def test_handoff_after_original_run_only(self):
         b=self.b
-        with patch("console_web.os.startfile") as open_thread:
+        with patch("feishu_codex.console_web.os.startfile") as open_thread:
             for changed in (True,False):
                 request=self.panel.handoff=("main",b.sid(),"old")
                 b.run_id="new" if changed else ""
@@ -168,7 +168,7 @@ class ConsoleTests(TestCase):
         b.engine=lambda:s
         b.server=s
         s.ask.return_value="result"
-        with patch("bridge.threading.Thread",side_effect=lambda target,args,daemon:Mock(start=lambda:target(*args))):
+        with patch("feishu_codex.bridge.threading.Thread",side_effect=lambda target,args,daemon:Mock(start=lambda:target(*args))):
             n=b.submit_web("single","review","/team! do something")
         self.assertEqual(s.ask.call_args.args[1],b.state("review"))
         self.assertFalse(s.ask.call_args.args[2]({}))

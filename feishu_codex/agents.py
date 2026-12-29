@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 from pathlib import Path
-from server import MissingRecord, WrongProject
+from feishu_codex.server import MissingRecord, WrongProject
 
 FIXED={"main":"主会话","review":"独立复核"}
 LIMIT=4

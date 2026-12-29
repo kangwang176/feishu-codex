@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 from time import monotonic
-from pipeline import NODES, STATES, node_info
+from feishu_codex.pipeline import NODES, STATES, node_info
 
 BG, PANEL, LINE, INK, MUTED = "#F0F4FA","#FFFFFF","#DCE4F0","#142744","#61738F"
 MINT, SKY, GOLD, RED = "#078366","#285BDF","#AC600D","#CA3D51"

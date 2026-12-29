@@ -12,7 +12,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-from vault import transform
+from feishu_codex.vault import transform
 
 IP="127.0.0.1"
 PROFILE="loopback-tls.dpapi"

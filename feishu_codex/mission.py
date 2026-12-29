@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from lark_oapi.api.im.v1 import CreateImageRequest, CreateImageRequestBody
-from pipeline import NODES, STATES
+from feishu_codex.pipeline import NODES, STATES
 
 S = 3
 WHITE, QUIET, DIM = "#F1F6FF", "#A6BAD2", "#506482"

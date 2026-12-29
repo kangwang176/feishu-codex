@@ -3,7 +3,7 @@ from collections import deque
 from copy import deepcopy
 from threading import RLock
 from time import monotonic, strftime
-from exchange import LABEL, ROLE
+from feishu_codex.exchange import LABEL, ROLE
 
 NODES = {
     "in": ("飞书私聊", "核对绑定身份，接收单聊文字并识别任务类型。"),

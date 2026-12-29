@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-import vault
+from feishu_codex import vault
 
 
 def digest(header):

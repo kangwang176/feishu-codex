@@ -280,6 +280,16 @@ Windows Codex 显示空闲只说明当前没有生成。已加载的会话可能
 
 ## 1 · 从源码安装（EXE 用户跳过）
 
+根目录保留三个 Windows 入口。`install.cmd` 安装并检查环境，`build.cmd` 测试并打包 EXE，`start.cmd` 供终端交互运行。使用 EXE 时无需运行 `start.cmd`。
+
+| 目录 | 内容 |
+| --- | --- |
+| [feishu_codex/](feishu_codex/) | Python 应用包，包括飞书机器人、Windows 后台、Codex 会话和协作逻辑 |
+| [tests/](tests/) | Python 单元测试、网页交互测试和案例试算 |
+| [web/](web/) | 本机控制台的 HTML、CSS 和 JavaScript |
+| [assets/](assets/) | 应用图标、原图和图标生成脚本 |
+| [docs/](docs/) | 教程、示例、截图和验收记录 |
+
 在包含 `install.cmd` 的源码目录打开 PowerShell。逐条执行以下命令，前一步成功后再继续。如果正在运行同一输出目录中的旧版 EXE，请先在网页「连接与设置」退出后台，避免打包时文件被占用。
 
 ```powershell
@@ -299,7 +309,19 @@ $check.ExitCode
 - 可选测试会使用两轮订阅额度，创建独立测试会话。看到 `OK: App Server + resume + history` 表示能续聊。
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 bot.py --smoke
+.\.venv\Scripts\python.exe -X utf8 -m feishu_codex.bot --smoke
+```
+
+### 开发者离线检查
+
+在仓库根目录运行。前两条使用项目虚拟环境，不连接飞书。网页检查另需 Node.js 和 jsdom，最后三条仅在需要时执行，首次安装 jsdom 需要联网。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t .
+.\.venv\Scripts\python.exe -X utf8 -m feishu_codex.desktop --self-test
+npm install --prefix .\build\ui-test --no-save jsdom@26.1.0
+node .\tests\test_web_ui.cjs
+node .\tests\test_office_drill.cjs
 ```
 
 ## 2 · 创建自己的飞书应用

@@ -6,9 +6,9 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-from agents import FIXED, LIMIT
-from server import WrongProject, MissingRecord
-from pipeline import NODES
+from feishu_codex.agents import FIXED, LIMIT
+from feishu_codex.server import WrongProject, MissingRecord
+from feishu_codex.pipeline import NODES
 
 DEFAULT="feishu-codex"
 

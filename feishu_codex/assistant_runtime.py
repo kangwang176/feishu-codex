@@ -10,7 +10,7 @@ import time
 
 import qrcode
 from lark_oapi.scene import registration
-import vault
+from feishu_codex import vault
 
 
 MESSAGES={

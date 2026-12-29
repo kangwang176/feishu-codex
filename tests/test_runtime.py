@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock,patch
 
-from assistant_runtime import Runtime
-from browser_access import Access,digest
-from desktop import relaunch
+from feishu_codex.assistant_runtime import Runtime
+from feishu_codex.browser_access import Access,digest
+from feishu_codex.desktop import relaunch
 from lark_oapi.scene import registration
 
 
@@ -59,7 +59,7 @@ class AccessTests(TestCase):
         a=self.access
         key,req=self.request()
         a.confirm=lambda name,code:name=="侧边浏览器" and code==a.pending[key]["code"]
-        with patch("browser_access.vault.transform",side_effect=OSError()):
+        with patch("feishu_codex.browser_access.vault.transform",side_effect=OSError()):
             a.ask(a.pending[key])
         self.assertFalse(a.authorized(key))
         a.ask(a.pending[key])
@@ -129,7 +129,12 @@ class SetupTests(TestCase):
             rt.pin()
 
     def test_restart_fresh_environment(self):
-        with patch("desktop.subprocess.Popen") as spawn:
+        with patch("feishu_codex.desktop.subprocess.Popen") as spawn:
             relaunch()
-        self.assertIn("--restart-wait",spawn.call_args.args[0])
+        self.assertEqual(spawn.call_args.args[0][1:], ["-m", "feishu_codex.desktop", "--background", "--restart-wait"])
         self.assertEqual(spawn.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"],"1")
+
+    def test_packaged_restart_uses_executable_directly(self):
+        with patch("sys.frozen", True, create=True), patch("feishu_codex.desktop.subprocess.Popen") as spawn:
+            relaunch()
+        self.assertEqual(spawn.call_args.args[0][1:], ["--background", "--restart-wait"])

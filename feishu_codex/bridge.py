@@ -2,22 +2,22 @@
 from pathlib import Path
 from contextlib import contextmanager
 import json, threading, secrets, uuid, time
-import live
-from desktop_queue import DesktopQueue, desktop_owner
+from feishu_codex import live
+from feishu_codex.desktop_queue import DesktopQueue, desktop_owner
 from requests.exceptions import Timeout as RequestTimeout
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
                                CreatePinRequest, CreatePinRequestBody, Emoji,
                                CreateMessageReactionRequest, CreateMessageReactionRequestBody)
-from server import Server, WriterBusy, WrongProject, MissingRecord, writer_status
-from project import ensure_project
-from pipeline import Pipeline, node_info
-from agents import Agents, FIXED
-from projects import Projects, code
-from exchange import collaborate, InvalidCard
-from model_menu import ModelMenu
-from flow_card import FlowCard
-from receipts import Receipts, permission_status
+from feishu_codex.server import Server, WriterBusy, WrongProject, MissingRecord, writer_status
+from feishu_codex.project import ensure_project
+from feishu_codex.pipeline import Pipeline, node_info
+from feishu_codex.agents import Agents, FIXED
+from feishu_codex.projects import Projects, code
+from feishu_codex.exchange import collaborate, InvalidCard
+from feishu_codex.model_menu import ModelMenu
+from feishu_codex.flow_card import FlowCard
+from feishu_codex.receipts import Receipts, permission_status
 
 HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。

@@ -6,8 +6,8 @@ import time
 import uuid
 from pathlib import Path
 
-from live import HandoffError, check_home
-from server import MissingRecord, WrongProject, writer_processes
+from feishu_codex.live import HandoffError, check_home
+from feishu_codex.server import MissingRecord, WrongProject, writer_processes
 
 
 def desktop_owner(sid):

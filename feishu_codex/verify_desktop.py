@@ -2,13 +2,16 @@
 from pathlib import Path
 import secrets
 import tempfile
-import bot
-import vault
+from feishu_codex import bot
+from feishu_codex import vault
 
 
 def verify():
-    from console_web import ROOT,FILES
-    assert all((ROOT/path).is_file() for path,_ in FILES.values()), "Missing console assets"
+    from feishu_codex import RESOURCE_ROOT
+    from feishu_codex.console_web import FILES
+    from feishu_codex.tray import ICON
+    assert all((RESOURCE_ROOT/path).is_file() for path,_ in FILES.values()), "Missing console assets"
+    assert ICON.is_file(), "Missing tray icon"
     app, secret, uid = "cli_test", secrets.token_hex(20), "first"
     assert bot.auth_status(bot.ObtainAccessTokenException("",21001,"")) == "policy"
     with tempfile.TemporaryDirectory() as folder:
@@ -17,11 +20,11 @@ def verify():
         calls = []
         try:
             from unittest.mock import patch
-            from project import ensure_project
-            from server import Server, WrongProject, MissingRecord, WriterBusy
+            from feishu_codex.project import ensure_project
+            from feishu_codex.server import Server, WrongProject, MissingRecord, WriterBusy
             import uuid
             fixed=Path(folder)/"Codex"/"feishu-codex"
-            with patch("project.project_folder",return_value=fixed):
+            with patch("feishu_codex.project.project_folder",return_value=fixed):
                 assert ensure_project()==fixed.resolve() and fixed.is_dir()
                 assert ensure_project()==fixed.resolve()
             server=Server.__new__(Server)
@@ -60,7 +63,7 @@ def verify():
             for call in server.rpc.call_args_list:
                 assert call.args==("thread/resume",) and call.kwargs["threadId"]==old_id
             server.rpc=Mock(side_effect=WriterBusy())
-            with patch("server.time.monotonic",side_effect=[0,121]):
+            with patch("feishu_codex.server.time.monotonic",side_effect=[0,121]):
                 try:
                     server.acquire(state,lambda _:None)
                 except WriterBusy:
@@ -88,7 +91,7 @@ def verify():
             bot.client = None
             bot.check_reply_auth = lambda client: None
             import threading
-            from bridge import Bridge
+            from feishu_codex.bridge import Bridge
             old_submit=Bridge.submit
             Bridge.submit=lambda self, mid, text:calls.extend([text,mid])
             bot.reply = lambda mid, answer: calls.append(mid)
@@ -117,8 +120,8 @@ def verify():
                       (uid,"good","hello")],settings[2])
             assert calls == ["ok","hello","good"]
             bridge=bot.bridge
-            from model_menu import ModelMenu
-            from bridge import card
+            from feishu_codex.model_menu import ModelMenu
+            from feishu_codex.bridge import card
             class Catalog:
                 def rpc(self,method,**params):
                     assert method=="model/list"

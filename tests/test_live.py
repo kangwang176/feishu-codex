@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from bridge import Bridge
-import live
-from receipts import Receipts, SCOPE
+from feishu_codex.bridge import Bridge
+from feishu_codex import live
+from feishu_codex.receipts import Receipts, SCOPE
 
 
 class LiveTests(TestCase):
@@ -22,7 +22,7 @@ class LiveTests(TestCase):
         self.b.state().write_text(self.sid)
         self.b.send_card = Mock()
         self.create = self.b.bot.client.im.v1.message_reaction.create
-        project = patch("bridge.ensure_project", return_value=self.root)
+        project = patch("feishu_codex.bridge.ensure_project", return_value=self.root)
         project.start()
         self.addCleanup(project.stop)
 
@@ -30,7 +30,7 @@ class LiveTests(TestCase):
         # Run each dispatched action synchronously, preserving the real command router.
         def inline(target, args, daemon):
             return Mock(start=lambda: target(*args))
-        with patch("bridge.threading.Thread", side_effect=inline):
+        with patch("feishu_codex.bridge.threading.Thread", side_effect=inline):
             self.b.submit("mid", text)
 
     def test_only_loaded_ids_and_only_current_owner_bindings(self):
@@ -55,7 +55,7 @@ class LiveTests(TestCase):
         self.b.run_id = "keep"
         self.b.engine = Mock()
         self.b.state("review").write_text(str(uuid.uuid4()))
-        with patch("live.probe", return_value={"main"}):
+        with patch("feishu_codex.live.probe", return_value={"main"}):
             self.submit("／live")
         card = str(self.b.send_card.call_args.args[1])
         self.assertIn("主会话 · 已加载", card)
@@ -67,8 +67,8 @@ class LiveTests(TestCase):
         self.create.assert_not_called()
 
     def test_unavailable_falls_back_to_advisory_status(self):
-        with patch("live.probe", side_effect=ConnectionError("private")), \
-             patch("bridge.writer_status", return_value="未见占用"):
+        with patch("feishu_codex.live.probe", side_effect=ConnectionError("private")), \
+             patch("feishu_codex.bridge.writer_status", return_value="未见占用"):
             self.submit("共享状态")
         card = str(self.b.send_card.call_args.args[1])
         self.assertIn("未能连接", card)
@@ -79,7 +79,7 @@ class LiveTests(TestCase):
         self.assertIsNone(self.b.flow.read())
 
     def test_failed_proxy_closed_without_stopping_daemon(self):
-        with patch("live.subprocess.Popen") as popen:
+        with patch("feishu_codex.live.subprocess.Popen") as popen:
             proc = popen.return_value.__enter__.return_value
             proc.stdout.read1.return_value = b""
             proc.poll.return_value = None
@@ -102,7 +102,7 @@ class LiveTests(TestCase):
 
     def test_handoff_is_one_shot_and_never_falls_back(self):
         self.b.engine = Mock()
-        with patch("live.LiveServer") as factory:
+        with patch("feishu_codex.live.LiveServer") as factory:
             server = factory.return_value
             server.handoff.side_effect = ConnectionError("private")
             self.submit("/live ask question")
@@ -119,7 +119,7 @@ class LiveTests(TestCase):
 
     def test_shared_rejects_unbound_without_creating_thread(self):
         self.b.state().unlink()
-        with patch("live.LiveServer") as factory:
+        with patch("feishu_codex.live.LiveServer") as factory:
             self.submit("/live ask hello")
             factory.assert_not_called()
         self.assertFalse(self.b.state().exists())
@@ -158,7 +158,7 @@ class LiveTests(TestCase):
     def test_shared_team_preflights_every_thread_and_never_replays(self):
         self.b.state("review").write_text(str(uuid.uuid4()))
         self.b.engine=Mock()
-        with patch("live.LiveServer") as factory:
+        with patch("feishu_codex.live.LiveServer") as factory:
             server=factory.return_value
             server.reserve_loaded.side_effect=live.HandoffError("未加载")
             self.submit("/live team example")
@@ -174,7 +174,7 @@ class LiveTests(TestCase):
         sid=str(uuid.uuid4())
         b.agents.members["风控员"]=dict(file=str(uuid.uuid4()),id=sid,duty="核验")
         Path(str(b.prefix)+"-agent-"+b.agents.members["风控员"]["file"]).write_text(sid)
-        with patch("live.LiveServer") as factory:
+        with patch("feishu_codex.live.LiveServer") as factory:
             s=factory.return_value
             s.reserved={b.state("风控员"):sid,b.state("review"):b.sid("review")}
             s.handoff.side_effect=["899",'{"kind":"pass","text":"正确"}','{"kind":"ack","text":"收到"}']

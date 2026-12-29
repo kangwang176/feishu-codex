@@ -4,19 +4,19 @@ import errno
 import os
 import socket
 import subprocess
-from browser_access import Access,digest
+from feishu_codex import RESOURCE_ROOT
+from feishu_codex.browser_access import Access,digest
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pipeline import STATES, node_info
-from desktop_queue import activity, local_projects, owner_kind
-from server import MissingRecord
+from feishu_codex.pipeline import STATES, node_info
+from feishu_codex.desktop_queue import activity, local_projects, owner_kind
+from feishu_codex.server import MissingRecord
 
 PORT=19510
-ROOT=Path(__file__).resolve().parent
 FILES={"/":("web/index.html","text/html; charset=utf-8"),
        "/ui.js":("web/ui.js","text/javascript; charset=utf-8"),
        "/ui.css":("web/ui.css","text/css; charset=utf-8"),
@@ -315,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host() or self.path not in FILES:
             return self.respond(404,{})
         name,mime=FILES[self.path]
-        self.respond(200,(ROOT/name).read_bytes(),mime)
+        self.respond(200,(RESOURCE_ROOT/name).read_bytes(),mime)
 
     def do_POST(self):
         if (not self.valid_host() or self.headers.get_all("Origin")!=[self.server.origin]

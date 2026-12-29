@@ -3,8 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from mission import graph_key, render_png
-from bridge import Bridge
+from feishu_codex.mission import graph_key, render_png
+from feishu_codex.bridge import Bridge
 
 
 def action(data, target):
@@ -23,7 +23,7 @@ class DashboardTest(TestCase):
         self.panel = self.b.topology
         self.sent = []
         self.b.send_card = lambda mid,data:self.sent.append(data)
-        upload_mock = patch("flow_card.upload",return_value="img_test")
+        upload_mock = patch("feishu_codex.flow_card.upload",return_value="img_test")
         self.upload = upload_mock.start()
         self.addCleanup(upload_mock.stop)
         self.panel.open("msg")
@@ -185,7 +185,7 @@ class DashboardTest(TestCase):
     def test_mobile_overview(self):
         from io import BytesIO
         from PIL import Image
-        from flow_card import render
+        from feishu_codex.flow_card import render
         for members in ([],["研究员","风控员"],["甲","乙","丙","八个汉字测试名称"]):
             self.b.flow.begin("/team demo",members)
             self.b.flow.step("main","主会话工作")

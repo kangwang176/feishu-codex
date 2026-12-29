@@ -6,10 +6,10 @@ import tempfile
 import threading
 import uuid
 
-from bridge import Bridge
-from desktop_queue import DesktopQueue, extract, activity, owner_kind
-from live import HandoffError
-from server import WrongProject,MissingRecord
+from feishu_codex.bridge import Bridge
+from feishu_codex.desktop_queue import DesktopQueue, extract, activity, owner_kind
+from feishu_codex.live import HandoffError
+from feishu_codex.server import WrongProject,MissingRecord
 
 
 def turn(cid="c",text="p",status="completed",answer="answer"):
@@ -34,10 +34,10 @@ class QueueTests(TestCase):
         self.messages=[]
         self.result=[]
         self.waiting=[]
-        self.owner=self.enterContext(patch("desktop_queue.desktop_owner",return_value=123))
+        self.owner=self.enterContext(patch("feishu_codex.desktop_queue.desktop_owner",return_value=123))
         self.enterContext(patch.dict("os.environ",CODEX_HOME=str(root)))
-        self.enterContext(patch("bridge.ensure_project",return_value=root))
-        self.enterContext(patch("bridge.Server",return_value=s))
+        self.enterContext(patch("feishu_codex.bridge.ensure_project",return_value=root))
+        self.enterContext(patch("feishu_codex.bridge.Server",return_value=s))
         s.rpc.side_effect=self.rpc
         self.queue=DesktopQueue(s,b.stopped)
 
@@ -69,7 +69,7 @@ class QueueTests(TestCase):
         b.send_card=Mock(side_effect=decide)
         def inline(target,args,daemon):
             return Mock(start=lambda:target(*args))
-        with patch("bridge.threading.Thread",side_effect=inline),patch.object(b.stopped,"wait",return_value=False):
+        with patch("feishu_codex.bridge.threading.Thread",side_effect=inline),patch.object(b.stopped,"wait",return_value=False):
             b.submit("mid",text)
 
     def test_activity_no_writes_or_message_bodies(self):
@@ -85,14 +85,14 @@ class QueueTests(TestCase):
 
     def test_owner_classification(self):
         for pids,expected in [(None,"unknown"),(set(),"free"),({5},"assistant"),({8,9},"external")]:
-            with patch("desktop_queue.writer_processes",return_value=pids):
+            with patch("feishu_codex.desktop_queue.writer_processes",return_value=pids):
                 self.assertEqual(owner_kind(self.b.sid(),5),expected)
 
     def web(self,mode,role,targets):
         def inline(target,args,daemon):
             return Mock(start=lambda:target(*args))
         self.b.approval=Mock(side_effect=AssertionError("web cannot use Feishu approvals"))
-        with patch("bridge.threading.Thread",side_effect=inline),patch.object(self.b.stopped,"wait",return_value=False):
+        with patch("feishu_codex.bridge.threading.Thread",side_effect=inline),patch.object(self.b.stopped,"wait",return_value=False):
             self.b.submit_web(mode,role,"验算",transport="desktop",confirmed=True,targets=targets)
         self.b.approval.assert_not_called()
         self.b.bot.reply.assert_not_called()
@@ -176,7 +176,7 @@ class QueueTests(TestCase):
     def test_timeout_never_requeues_or_interrupts(self):
         self.queue.preflight(self.bindings)
         with patch.object(self.queue,"recent",return_value=[]),patch.object(self.b.stopped,"wait",return_value=False), \
-                patch("desktop_queue.time.monotonic",side_effect=[0,91]),self.assertRaises(HandoffError):
+                patch("feishu_codex.desktop_queue.time.monotonic",side_effect=[0,91]),self.assertRaises(HandoffError):
             self.queue.ask(self.b.state(),"test",None,Mock())
         self.assertEqual(len(self.messages),1)
         self.s.rpc.assert_called_with("thread/queue/delete",threadId=self.b.sid(),queuedSubmissionId="ours")
@@ -217,7 +217,7 @@ class QueueTests(TestCase):
             return response
         self.s.rpc.side_effect=rpc
         with patch.object(self.b.stopped,"wait",return_value=False), \
-             patch("desktop_queue.time.monotonic",side_effect=[0,91,1201]), \
+             patch("feishu_codex.desktop_queue.time.monotonic",side_effect=[0,91,1201]), \
              self.assertRaisesRegex(HandoffError,"超时"):
             self.queue.ask(self.b.state(),"test",None,Mock())
         self.assertEqual(len(self.messages),1)
@@ -235,11 +235,11 @@ class QueueTests(TestCase):
                      durationMs=None,error=None)
         self.assertIsNone(extract([pending],"c","p"))
         self.result=[pending]
-        with patch("desktop_queue.time.time",return_value=2010):
+        with patch("feishu_codex.desktop_queue.time.time",return_value=2010):
             self.assertEqual(activity(self.s,self.b.sid(),{"p"}),("running",False))
             with self.assertRaises(HandoffError):
                 self.queue.preflight(self.bindings)
-        with patch("desktop_queue.time.time",return_value=4000):
+        with patch("feishu_codex.desktop_queue.time.time",return_value=4000):
             self.assertEqual(activity(self.s,self.b.sid(),{"p"}),("idle",False))
         for change in [dict(completedAt=2005),dict(durationMs=500),dict(error={"message":"abort"}),
                        dict(status="completed",completedAt=2005,items=pending["items"][:1])]:

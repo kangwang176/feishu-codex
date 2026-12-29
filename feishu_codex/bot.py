@@ -6,7 +6,7 @@ from lark_oapi.core.token.manager import TokenManager
 from lark_oapi.core.exception import ObtainAccessTokenException
 from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
 
-from project import ensure_project, project_folder
+from feishu_codex.project import ensure_project, project_folder
 
 root = Path(os.environ["LOCALAPPDATA"]) / "FeishuCodex"
 work = project_folder()
@@ -59,8 +59,8 @@ def safe_log(record):
 
 sdk_logger.addFilter(safe_log)
 
-from bridge import Bridge, feedback
-from server import Server
+from feishu_codex.bridge import Bridge, feedback
+from feishu_codex.server import Server
 bridge = None
 
 def on_card(data):

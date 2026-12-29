@@ -3,8 +3,8 @@ import json
 import threading
 import unittest
 
-from exchange import collaborate, InvalidCard
-from pipeline import Pipeline
+from feishu_codex.exchange import collaborate, InvalidCard
+from feishu_codex.pipeline import Pipeline
 
 
 class ExchangeTests(unittest.TestCase):

@@ -9,8 +9,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from http.client import HTTPSConnection,HTTPConnection,HTTPException
 
-import local_tls
-from console_web import WebServer,Console
+from feishu_codex import local_tls
+from feishu_codex.console_web import WebServer,Console
 
 
 class LoopbackTests(TestCase):
@@ -40,7 +40,7 @@ class LoopbackTests(TestCase):
             self.assertNotEqual(web.server_port,port)
             self.assertEqual(web.server_address[0],"127.0.0.1")
             self.assertEqual(web.origin,"https://"+web.host)
-            with patch("console_web.os.startfile") as launch:
+            with patch("feishu_codex.console_web.os.startfile") as launch:
                 web.open()
                 launch.assert_called_once_with(web.origin+"/")
             for scheme,want in [("https",200),("http",403)]:
@@ -70,7 +70,7 @@ class LoopbackTests(TestCase):
             local_tls.context(self.root)
 
     def test_no_prior_http_authority(self):
-        from browser_access import Access
+        from feishu_codex.browser_access import Access
         old=Access(self.root)
         old.save({"a":{}})
         self.assertFalse(self.serve().access.authorized("a"))

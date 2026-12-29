@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from bridge import Bridge
-from server import MissingRecord, Server, WriterBusy, WrongProject
+from feishu_codex.bridge import Bridge
+from feishu_codex.server import MissingRecord, Server, WriterBusy, WrongProject
 
 
 class SessionTests(TestCase):
@@ -96,7 +96,7 @@ class SessionTests(TestCase):
     def test_late_role_busy_no_early_turns(self):
         s=self.server
         s.rpc.side_effect=[self.resume("thread/resume",threadId=self.main.read_text(),excludeTurns=True),WriterBusy()]
-        with patch("server.WRITER_WAIT",0):
+        with patch("feishu_codex.server.WRITER_WAIT",0):
             row=self.execute("/team demo")
         self.assertEqual(row["states"]["server"],"fail")
         self.assertEqual(row["states"]["main"],"skip")
@@ -108,7 +108,7 @@ class SessionTests(TestCase):
         b=self.bridge
         sent=threading.Event()
         b.send_card.side_effect=lambda *_:sent.set()
-        with patch("bridge.writer_status",return_value="未见占用"):
+        with patch("feishu_codex.bridge.writer_status",return_value="未见占用"):
             b.offer_switch("m","主会话","等待中",team,time.monotonic()+120)
         self.assertTrue(sent.wait(2))
         data=b.send_card.call_args.args[1]
@@ -134,7 +134,7 @@ class SessionTests(TestCase):
             b.callback(b.uid,action)
             self.assertTrue(b.stopped.is_set())
             return True
-        with patch("bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",side_effect=wait):
+        with patch("feishu_codex.bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",side_effect=wait):
             row=self.execute("private question")
         b.send_card.assert_called_once()
         self.assertNotIn("private question",str(b.send_card.call_args))
@@ -147,11 +147,11 @@ class SessionTests(TestCase):
     def test_switch_rechecks_target_binding_lock_and_task(self):
         b=self.bridge
         switch,cancel=self.wait_buttons()
-        with patch("bridge.writer_status",return_value="其他进程占用"):
+        with patch("feishu_codex.bridge.writer_status",return_value="其他进程占用"):
             b.callback(b.uid,switch)
         self.assertFalse(b.stopped.is_set())
         self.review.write_text(str(uuid.uuid4()))
-        with patch("bridge.writer_status",return_value="未见占用"):
+        with patch("feishu_codex.bridge.writer_status",return_value="未见占用"):
             b.callback(b.uid,switch)
         self.assertEqual(b.agents.current,"main")
         self.assertFalse(b.stopped.is_set())
@@ -159,7 +159,7 @@ class SessionTests(TestCase):
         b.callback(b.uid,cancel)
         self.assertFalse(b.stopped.is_set())
         b.run_id="task1"
-        with patch("bridge.time.monotonic",return_value=b.wait_choice[2]+1):
+        with patch("feishu_codex.bridge.time.monotonic",return_value=b.wait_choice[2]+1):
             b.callback(b.uid,cancel)
         self.assertFalse(b.stopped.is_set())
 
@@ -188,7 +188,7 @@ class SessionTests(TestCase):
             self.assertEqual(b.agents.current,"main")
             return "ok"
         self.server.turn.side_effect=respond
-        with patch("bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",return_value=False):
+        with patch("feishu_codex.bridge.writer_status",return_value="未见占用"),patch.object(b.stopped,"wait",return_value=False):
             self.assertEqual(self.execute("demo")["states"]["out"],"done")
 
     def test_stop_during_reservation(self):
@@ -249,7 +249,7 @@ class SessionTests(TestCase):
     def test_session_report_never_resumes(self):
         b=self.bridge
         b.send_card=Mock()
-        with patch("bridge.writer_status",side_effect=["其他进程占用","未见占用"]):
+        with patch("feishu_codex.bridge.writer_status",side_effect=["其他进程占用","未见占用"]):
             b.submit("msg","会话状态")
         data=str(b.send_card.call_args.args[1])
         self.assertIn("主会话 · 其他进程占用",data)
@@ -259,7 +259,7 @@ class SessionTests(TestCase):
 
     def test_reader_is_independent_of_active_writer(self):
         b=self.bridge
-        with patch("bridge.ensure_project",return_value=b.folder),patch("bridge.Server") as reader:
+        with patch("feishu_codex.bridge.ensure_project",return_value=b.folder),patch("feishu_codex.bridge.Server") as reader:
             with b.lookup() as instance:
                 self.assertIsNot(instance,self.server)
             reader.return_value.close.assert_called_once()

@@ -1,5 +1,5 @@
 // Offline classroom exercise. Uses the same optional jsdom install as test_web_ui.cjs.
-const fs=require("fs"),{JSDOM}=require("./build/ui-test/node_modules/jsdom"),assert=require("node:assert/strict");
+const fs=require("fs"),{JSDOM}=require("../build/ui-test/node_modules/jsdom"),assert=require("node:assert/strict");
 const dom=new JSDOM(fs.readFileSync("docs/office-drill.html","utf8"),{runScripts:"dangerously"});
 const $=id=>dom.window.document.getElementById(id);
 const md=fs.readFileSync("docs/office-drill.md","utf8");

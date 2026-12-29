@@ -5,10 +5,10 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock,patch
 
-from bridge import Bridge
-from projects import Projects,code
-from server import WrongProject
-from test_desktop_queue import turn
+from feishu_codex.bridge import Bridge
+from feishu_codex.projects import Projects,code
+from feishu_codex.server import WrongProject
+from tests.test_desktop_queue import turn
 
 
 class MultiProjectTests(TestCase):
@@ -30,12 +30,12 @@ class MultiProjectTests(TestCase):
         self.sends=[]
         self.pending={}
         self.approve=True
-        self.enterContext(patch("bridge.ensure_project",return_value=root))
-        self.enterContext(patch("bridge.Server",return_value=self.s))
+        self.enterContext(patch("feishu_codex.bridge.ensure_project",return_value=root))
+        self.enterContext(patch("feishu_codex.bridge.Server",return_value=self.s))
         self.enterContext(patch.dict("os.environ",CODEX_HOME=str(root)))
-        self.enterContext(patch("desktop_queue.desktop_owner",return_value=571))
+        self.enterContext(patch("feishu_codex.desktop_queue.desktop_owner",return_value=571))
         self.enterContext(patch.object(self.b.stopped,"wait",return_value=False))
-        self.enterContext(patch("bridge.threading.Thread",side_effect=lambda target,args,daemon:Mock(start=lambda:target(*args))))
+        self.enterContext(patch("feishu_codex.bridge.threading.Thread",side_effect=lambda target,args,daemon:Mock(start=lambda:target(*args))))
         self.b.acknowledge=Mock()
         self.b.send_card=self.confirm
         self.assertIn("已切换",self.send("/use ssh tz09"))
