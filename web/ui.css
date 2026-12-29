@@ -132,11 +132,16 @@ header[hidden]~#settings #robotPanel{margin-top:24px}
 .facts{display:grid;grid-template-columns:6em minmax(0,1fr);gap:8px;font-size:14px}
 .facts dt{color:var(--gray)}
 .facts dd{margin:0;overflow-wrap:anywhere}
-#robotActions,#noteEditor{border-top:1px solid #e9edf4;padding-top:12px}
+#robotPanel>details,#noteEditor{border-top:1px solid #e9edf4;padding-top:12px}
 #robotNote{flex:1;min-width:100px;margin:0}
 #noteStatus,#privacy{margin-top:10px}
-#robotActions a{text-decoration:none;font-size:13px}
-#robotActions a:hover{text-decoration:underline}
+#deleteGuide strong{color:#af3030}
+#deleteGuide ol{padding-left:1.5em;margin:14px 0}
+#deleteGuide li::marker{font-weight:600;color:var(--blue)}
+#deleteGuide li+li{margin-top:14px}
+#deleteGuide li p{margin:5px 0}
+#deleteGuide a{font-size:13px;white-space:nowrap;text-underline-offset:3px}
+.guideLinks{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px}
 #unbind,#exit{color:#af3030}
 .power{padding:6px 0}
 #robotPanel,#picker,#authorization{scroll-margin-top:12px}

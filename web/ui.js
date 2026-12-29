@@ -42,7 +42,7 @@ function gate(online,code){
  $("robotButton").hidden=$("trialNotice").hidden=$("feishu").hidden=true;
  $("robotNote").value="";delete $("robotNote").dataset.edited;
  $("workspaceName").value="";delete $("workspaceName").dataset.edited;
- $("robotActions").open=$("noteEditor").open=false;
+ $("deleteGuide").open=$("robotActions").open=$("noteEditor").open=false;
  document.title="Feishu Codex · 本机控制台";
  $("pickProject").hidden=$("feishuScope").hidden=true;
  document.querySelector("nav").hidden=$("notice").hidden=true;

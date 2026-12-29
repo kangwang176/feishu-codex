@@ -106,13 +106,22 @@
 <div id="pairing" hidden><p>先确认应用已发布、仅本人可用，消息事件与卡片回调都走长连接。点下方按钮显示配对码，用扫码时的飞书身份找到机器人，单独私聊发送这串码。收到「配对成功」后发「帮助」。</p>
 <button id="pin">显示或隐藏配对码</button><pre hidden id="pinCode"></pre></div>
 <small id="privacy">配对后由 Windows 加密保存凭据。请只授权本人使用。</small>
-<details id="robotActions" hidden><summary>管理飞书应用与解绑</summary>
-<p>解绑仅清除当前配置的凭据和浏览器授权，并退出后台。飞书应用、Codex 会话和文件保留。</p>
-<p>如需删除已发布的企业自建应用，请先让管理员停用，再由开发者在「凭证与基础信息」底部删除。删除后不可恢复。</p>
-<div class="line links">
-<a href="https://open.feishu.cn/app" target="_blank" rel="noopener noreferrer">飞书开发者后台 ↗</a>
-<a href="https://www.feishu.cn/admin" target="_blank" rel="noopener noreferrer">飞书管理后台 ↗</a>
-<button id="unbind" hidden>解除本机绑定</button></div>
+<details id="robotActions" hidden><summary>解除本机绑定</summary>
+<p>仅清除当前配置的飞书凭据和浏览器授权，并退出后台。飞书应用、Codex 会话和文件保留。升级或切换配置无需解绑。</p>
+<button id="unbind" hidden>解除本机绑定</button>
+</details>
+<details id="deleteGuide"><summary>如何删除飞书机器人</summary>
+<p>请先核对飞书组织、应用名称和 App ID 尾号。<strong>这会删除整个飞书应用，无法恢复。</strong>只想解除本机绑定，无需删除应用。</p>
+<ol>
+<li><b>管理员停用应用</b> · <a href="https://www.feishu.cn/admin" target="_blank" rel="noopener noreferrer">飞书管理后台 ↗</a>
+<p>工作台 → 应用管理 → 找到目标应用 → 配置 → 已启用 → 停用。停用后，所有成员都无法使用该应用。</p>
+<small>提示「应用已启用」？请先完成这一步。即使是应用所有者，也需要超级管理员或有工作台权限的管理员来停用。</small></li>
+<li><b>开发者删除应用</b> · <a href="https://open.feishu.cn/app" target="_blank" rel="noopener noreferrer">飞书开发者后台 ↗</a>
+<p>企业自建应用 → 选择同一个应用 → 凭证与基础信息 → 滚动到底部 → 删除应用。</p></li>
+</ol>
+<small>从未发布的应用可直接做第 2 步。飞书个人版暂不支持删除已发布的应用。</small>
+<div class="guideLinks"><a href="https://www.feishu.cn/hc/zh-CN/articles/327048548457" target="_blank" rel="noopener noreferrer">官方停用教程 ↗</a>
+<a href="https://open.feishu.cn/document/develop-process/operations-analysis/transfer-owner-and-collaborative-members" target="_blank" rel="noopener noreferrer">官方删除说明 ↗</a></div>
 </details></article>
 <details id="picker" class="panel" hidden><summary>选择项目</summary>
 <div class="line"><b>专用目录</b><button id="project">在 Codex 打开专用项目</button></div>

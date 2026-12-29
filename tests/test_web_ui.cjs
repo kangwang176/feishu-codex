@@ -116,6 +116,8 @@ async function firstRobot(){
   };
   win.eval(fs.readFileSync("web/ui.js","utf8"));
   await tick();assert(!$("settings").hidden&&!$("trialNotice").hidden);
+  assert($("robotActions").hidden);
+  assert(!$("deleteGuide").closest("[hidden]"),"guide stays available without a binding");
   $("register").click();await tick();assert.equal(registered,0);
   win.confirm=()=>true;$("register").click();await tick();
   assert.equal(registered,1);assert(!$("qr").hidden&&$("register").disabled);
@@ -193,12 +195,30 @@ async function robots(){
   assert(!$("officialName").querySelector("img"));
   assert(!$("advanced").open&&!$("firstReview").open&&!$("robotActions").open);
   $("robotButton").click();assert(!$("settings").hidden);
+  const guide=$("deleteGuide");
+  assert(!guide.open&&!guide.closest("[hidden]"));
+  assert.equal(guide.querySelector("summary").textContent,"如何删除飞书机器人");
+  guide.querySelector("summary").click();await tick();
+  assert(guide.open&&!confirmed&&!unbind);
+  assert(!guide.querySelector("button,form,#unbind"));
+  const steps=Array.from(guide.querySelectorAll("ol>li"));
+  assert.deepEqual(steps.map(step=>step.querySelector("a").href),
+   ["https://www.feishu.cn/admin","https://open.feishu.cn/app"]);
+  assert.match(steps[0].textContent,/工作台.*应用管理.*配置.*已启用.*停用/);
+  assert.match(steps[1].textContent,/凭证与基础信息.*底部.*删除应用/);
+  for(const label of ["无法恢复","从未发布","个人版","解除本机绑定"])assert(guide.textContent.includes(label));
+  for(const link of guide.querySelectorAll("a")){
+   assert.equal(link.target,"_blank");
+   assert(link.relList.contains("noopener")&&link.relList.contains("noreferrer"));
+  }
   assert.equal($("organization").textContent,"示例组织");
   assert.equal($("profile").textContent,"试用配置");
   $("robotNote").value="二号助手";$("robotNote").dispatchEvent(new win.Event("input"));
   $("reload").click();await tick();assert.equal($("robotNote").value,"二号助手");
   $("saveNote").click();await tick();assert.equal($("robotTitle").textContent,"二号助手");
   assert($("officialName").textContent.includes("ae46"));
+  assert(guide.open,"state refresh must not collapse the instructions");
+  $("robotActions").querySelector("summary").click();
   $("unbind").click();await tick();
   for(const detail of ["ae46","示例组织","二号助手","试用配置"])assert(confirmed.includes(detail));
   assert.equal(unbind,0);
@@ -208,7 +228,7 @@ async function robots(){
   assert($("organization").textContent.includes("未获取"));
   assert($("composer").hidden&&!$("welcome").hidden);
   assert.equal($("feishu").textContent,"飞书离线");
-  console.log("OK: robot identity, scoped label, fallback and unbind confirmation");
+  console.log("OK: robot identity, scoped label, fallback, deletion guide and separate unbind confirmation");
  }finally{win.close()}
 }
 workspace().then(enrollment).then(firstRobot).then(picker).then(robots).catch(e=>{console.error(e);process.exitCode=1});
