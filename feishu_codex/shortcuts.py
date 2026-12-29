@@ -42,6 +42,7 @@ def guide(project, roles, current, external):
         if missing:
             lines.append("缺少"+"、".join(missing)+"。先发 /sessions，再按编号绑定。")
     else:
+        lines.append("普通提问遇到桌面已加载的空闲会话，确认后由 Windows Codex 回答。")
         lines.append("首次复核自动准备两个会话，无需另建机器人。")
         lines.append("实验功能 · 发「原生协作」看临时分工示例。")
     lines.extend(["", "复核 → 只用主会话和独立复核", EXAMPLE,

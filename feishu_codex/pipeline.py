@@ -64,6 +64,12 @@ class Pipeline:
                 states={k: "next" if k in route else "idle" for k in dict.fromkeys([*NODES,*route])}))
             self.step("in", "已接收本机网页任务" if web else "已接收绑定用户的消息")
 
+    def use_desktop(self,project):
+        with self.lock:
+            if self.runs and self.runs[0]["end"] is None:
+                self.runs[0].update(desktop=True,project=project)
+                self.step("server","检测到 Windows Codex 持有会话，检查桌面队列")
+
     def handoff(self,packet):
         with self.lock:
             row=self.runs[0]

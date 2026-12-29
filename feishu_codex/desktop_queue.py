@@ -148,7 +148,7 @@ class DesktopQueue:
         if self.scope:
             info=self.reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
             self.scope.check(self.reader,state,sid,info)
-            return
+            return info
         if not state.exists() or state.read_text().strip()!=sid:
             raise MissingRecord()
         info=self.reader.rpc("thread/read",threadId=sid,includeTurns=False)["thread"]
@@ -158,22 +158,31 @@ class DesktopQueue:
                 or self.project and self.project!=info["projectId"]):
             raise WrongProject()
         self.project=info["projectId"]
+        return info
 
     def check(self,state):
         if self.stop.is_set():
             raise InterruptedError()
         label,sid=self.roles[state]
-        self.validate(state,sid)
+        info=self.validate(state,sid)
         pid=desktop_owner(sid)
         if not pid or (self.pid and self.pid!=pid):
             raise HandoffError(label+" 未由同一 Windows Codex 持有。请先在桌面打开对应会话，等它空闲。")
         self.pid=pid
-        if (self.reader.rpc("thread/queue/list",threadId=sid,limit=1)["data"]
-                or any(active_turn(t) for t in self.recent(sid))):
-            raise HandoffError(label+" 正在运行或已有排队消息，未追加。")
+        if (info.get("status") or {}).get("type")=="active":
+            raise HandoffError(label+" 正在桌面运行，未追加。请等桌面空闲后再发。")
+        if self.reader.rpc("thread/queue/list",threadId=sid,limit=1)["data"]:
+            raise HandoffError(label+" 已有排队消息，未追加。请等桌面处理完再发。")
+        turns=self.reader.rpc("thread/turns/list",threadId=sid,limit=4,
+                              sortDirection="desc",itemsView="notLoaded")["data"]
+        if any(active_turn(t) for t in turns):
+            raise HandoffError(label+" 在桌面还有未完成的任务，未追加。请等桌面空闲后再发。")
         return sid
 
     def ask(self,state,message,schema,progress):
+        # A user may have changed projects while the confirmation was open.
+        if not self.scope and self.project not in local_projects(self.reader):
+            raise WrongProject()
         sid=self.check(state)
         prompt="飞书桌面协作。仅做文字分析，不得调用工具、执行命令、读取或修改文件、联网、创建子任务或代替本人授权。\n"
         if schema:

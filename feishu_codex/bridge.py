@@ -3,8 +3,8 @@ from pathlib import Path
 from contextlib import contextmanager
 from copy import copy
 import json, threading, secrets, uuid, time
-from feishu_codex import live
-from feishu_codex.desktop_queue import DesktopQueue, desktop_owner
+from feishu_codex import live, desktop_queue
+from feishu_codex.desktop_queue import DesktopQueue
 from requests.exceptions import Timeout as RequestTimeout
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 from lark_oapi.api.im.v1 import (ReplyMessageRequest, ReplyMessageRequestBody,
@@ -24,6 +24,7 @@ from feishu_codex.native import NativeServer, NativeUnavailable
 
 HELP = """Feishu Codex · 使用说明
 直接发问题，当前角色就会回答。🤔 表示已接收任务，忙时新问题不会排队。
+普通问题遇到桌面已加载的空闲会话时，核对确认卡，点「允许一次」才会投递。
 
 发「复核：问题」只用主会话和独立复核，发「协作：问题」让全员参与。
 发「模板」看办公示例。发「帮助」看当前项目。
@@ -61,6 +62,14 @@ HELP = """Feishu Codex · 使用说明
 
 /card  演练审批，不执行命令
 发「全部指令」或 /help 重看，发「置顶说明」存到会话 Pin 列表。"""
+
+
+class DesktopDetected(Exception):
+    """A single direct reservation lost the writer race before starting any turn."""
+
+
+def desktop_text_ok(text):
+    return len(text)<=1200 and not any(c in text for c in '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')
 
 
 def action_row(token,actions):
@@ -311,10 +320,10 @@ class Bridge:
         roles,bindings,states=self.binding_status()
         for role,sid in bindings.items():
             states[role]=writer_status(sid,pid)
-            if states[role]=="其他进程占用" and desktop_owner(sid):
+            if states[role]=="其他进程占用" and desktop_queue.desktop_owner(sid):
                 states[role]="桌面已加载"
         rows=[f"{label} · {states[role]}" for role,label in roles.items()]
-        return "\n".join(rows)+"\n\n这里只显示会话归属。桌面已加载的角色空闲时可用 /desktop，任务和队列状态请看网页控制台。"
+        return "\n".join(rows)+"\n\n这里只显示会话归属。桌面已加载且空闲时，普通提问会请你确认桌面投递。任务和队列状态请看网页控制台。"
 
     def live_status(self):
         if not self.probe_lock.acquire(blocking=False):
@@ -688,7 +697,7 @@ class Bridge:
             parts=text.split(maxsplit=2)
             if len(parts)!=3 or parts[1] not in ("ask","team","pair","duo"):
                 return self.bot.reply(mid,f"用法 {cmd} ask 问题、{cmd} duo 问题、{cmd} team 问题 或 {cmd} pair 角色名 问题。")
-            if cmd=="/desktop" and (len(text)>1200 or any(c in text for c in '\u202e\u202d\u2066\u2067\u2068\u2069')):
+            if cmd=="/desktop" and not desktop_text_ok(text):
                 return self.bot.reply(mid,"桌面指令请限制在 1200 字内，且不使用双向控制符。")
             if parts[1]=="pair":
                 args=parts[2].split(maxsplit=1)
@@ -775,7 +784,7 @@ class Bridge:
             if desktop:
                 if confirmed is not True or targets!=roles:
                     raise ValueError("请核对本次桌面任务的参与者并重新确认。")
-                if len(question)>1200 or any(c in question for c in '\u202e\u202d\u2066\u2067\u2068\u2069'):
+                if not desktop_text_ok(question):
                     raise ValueError("桌面任务请限制在 1200 字内，且不使用双向控制符。")
             self.run_id=secrets.token_urlsafe(20)
             self.stopped.clear()
@@ -821,15 +830,19 @@ class Bridge:
             return self.run_live(text.removeprefix("/live ask "))
         shared=text.startswith(("/live team ","/live pair ","/live duo "))
         desktop=text.startswith("/desktop ")
-        if desktop:
-            text="/"+text.removeprefix("/desktop ")
+        # Only ordinary private messages are eligible. Never change an explicit mode,
+        # a web submission, the participant set, or a role's saved thread.
+        auto_sid=self.sid(roster.current) if web_role is None and not text.startswith("/") else ""
+        desktop_pid=desktop_queue.desktop_owner(auto_sid) if auto_sid else None
+        if desktop or desktop_pid:
+            if desktop:
+                text="/"+text.removeprefix("/desktop ")
             self.check_workspace()
             with self.start_lock:
                 if self.server:
                     raise live.HandoffError("本机服务仍在使用中，未投递。")
                 self.server=engine=Server(self.bot.codex_path(),self.folder)
                 self.projects.verify_workspace(engine)
-            dispatch=DesktopQueue(engine,self.stopped,scope) if scope else DesktopQueue(engine,self.stopped)
         elif shared:
             text="/"+text.removeprefix("/live ")
             self.check_workspace()
@@ -855,6 +868,8 @@ class Bridge:
         notified=set()
 
         def waiting(label,message):
+            if auto_sid and (pid:=desktop_queue.desktop_owner(auto_sid)):
+                raise DesktopDetected(pid)
             self.phase=label+" · "+message
             self.flow.step("server",self.phase,"busy")
             if web_role is None and label not in notified:
@@ -862,21 +877,43 @@ class Bridge:
                 self.offer_switch(mid,label,message,team or pair,engine.reserve_deadline)
 
         try:
-            if desktop:
-                dispatch.preflight([(roster.roles[k],state_for(k),sid_for(k)) for k in roles])
-                summary="、".join(label for label,_ in participants)
-                if scope:
-                    summary=scope.title+"\n"+"\n".join(
-                        roster.roles[k]+" · "+scope.team["links"][k]["title"]+" · "+code("S",sid_for(k)) for k in roles)
-                if web_role is None and not self.approval(mid,desktop=summary+"\n"+text):
-                    return "未确认桌面任务，未投递。"
-            elif shared:
+            if shared:
                 engine.reserve_loaded([(self.state(k),self.sid(k)) for k in roles],self.stopped)
-            else:
+            elif not desktop and not desktop_pid:
                 engine.reserve(participants,waiting,self.stopped)
+        except DesktopDetected as detected:
+            # The callback above is invoked only on WriterBusy inside reserve().
+            # Reuse the same reader. No task has started and no writer was acquired.
+            desktop_pid=detected.args[0]
         finally:
             with self.lock:
                 self.wait_choice=None
+        if desktop_pid:
+            if self.stopped.is_set():
+                raise InterruptedError()
+            if not desktop_text_ok(text):
+                raise live.HandoffError("当前会话已在桌面打开。请将问题限制在 1200 字内，去掉双向控制符。未投递。")
+            desktop=True
+            self.flow.use_desktop(self.projects.title)
+        if desktop:
+            dispatch=DesktopQueue(engine,self.stopped,scope) if scope else DesktopQueue(engine,self.stopped)
+            bindings=[(roster.roles[k],state_for(k),sid_for(k)) for k in roles]
+            if desktop_pid and (len(bindings)!=1 or bindings[0][2]!=auto_sid):
+                raise MissingRecord()
+            dispatch.preflight(bindings)
+            summary="、".join(label for label,_ in participants)
+            if desktop_pid:
+                if dispatch.pid!=desktop_pid:
+                    raise live.HandoffError("桌面持有进程已变更，未投递。请核对会话后重试。")
+                summary=("Windows Codex 已打开此会话，目前空闲。\n项目 · "+self.projects.title+
+                         "\n角色 · "+summary+" · "+code("S",auto_sid)+"\n\n本次问题")
+            elif scope:
+                summary=scope.title+"\n"+"\n".join(
+                    label+" · "+scope.team["links"][k]["title"]+" · "+code("S",sid) for label,k,sid in bindings)
+            if web_role is None and not self.approval(mid,desktop=summary+"\n"+text):
+                if self.stopped.is_set():
+                    raise InterruptedError()
+                return "未确认桌面任务，未投递。"
         if self.stopped.is_set():
             raise InterruptedError()
         self.flow.step("server","会话检查完成")
@@ -940,7 +977,10 @@ class Bridge:
             row=self.flow.read()
             key=row["current"] if row else "server"
             if self.stopped.is_set() and key!="out":
-                stopped_msg=("已停止后续交接。已投递的消息可能仍会执行，请检查桌面。" if text.startswith("/desktop ") else "已停止")
+                stopped_msg="已停止"
+                if row and row.get("desktop"):
+                    stopped_msg=("已停止，未投递。" if key in ("in","server","gate") else
+                                 "已停止后续交接。已投递的消息可能仍会执行，请检查桌面。")
                 self.flow.finish("stop",stopped_msg)
                 if web_role:
                     return
@@ -969,7 +1009,7 @@ class Bridge:
                 reason="原生任务未完成，请核对 Codex CLI 版本、登录和额度。未自动重发或切换到固定角色。"
             elif text.startswith("/live "):
                 reason="共享接续未完成，未自动重发。请发 /live 检查，并在电脑端核对会话记录。"
-            elif text.startswith("/desktop "):
+            elif row and row.get("desktop"):
                 reason="桌面投递或回读未完成，未自动重发。请检查原会话和排队消息。"
             elif isinstance(err,FileNotFoundError):
                 reason="找不到 Codex 或工作目录，请检查项目路径。"

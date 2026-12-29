@@ -9,7 +9,8 @@ import uuid
 from feishu_codex.bridge import Bridge
 from feishu_codex.desktop_queue import DesktopQueue, extract, activity, owner_kind
 from feishu_codex.live import HandoffError
-from feishu_codex.server import WrongProject,MissingRecord
+from feishu_codex.server import Server,WriterBusy,WrongProject,MissingRecord
+from feishu_codex.projects import code
 
 
 def turn(cid="c",text="p",status="completed",answer="answer"):
@@ -60,17 +61,199 @@ class QueueTests(TestCase):
             return {"deleted":True}
         raise AssertionError(method)
 
-    def submit(self,text,allow=True):
+    def submit(self,text,allow=True,confirm=None):
         b=self.b
         def decide(mid,card):
             self.assertFalse(self.messages)
             self.assertIn("沿用桌面模型和权限",str(card))
             b.callback(b.uid,dict(ticket=b.pending["key"],choice="yes" if allow else "no"))
-        b.send_card=Mock(side_effect=decide)
+        b.send_card=Mock(side_effect=confirm or decide)
         def inline(target,args,daemon):
             return Mock(start=lambda:target(*args))
         with patch("feishu_codex.bridge.threading.Thread",side_effect=inline),patch.object(b.stopped,"wait",return_value=False):
             b.submit("mid",text)
+
+    def test_plain_idle_confirms_once_and_keeps_selected_thread(self):
+        b=self.b
+        b.agents.current="review"
+        question="how do you do?"
+        self.submit(question)
+        b.send_card.assert_called_once()
+        card=str(b.send_card.call_args)
+        for item in (b.projects.title,"独立复核",code("S",b.sid("review")),question,"允许一次"):
+            self.assertIn(item,card)
+        self.assertEqual([m["threadId"] for m in self.messages],[b.sid("review")])
+        self.assertTrue(self.messages[0]["input"][0]["text"].endswith("\n"+question))
+        self.assertTrue(b.flow.read()["desktop"])
+        self.assertNotIn(question,str(b.flow.read()))
+        self.s.ask.assert_not_called()
+        self.s.reserve.assert_not_called()
+        self.s.close.assert_called_once()
+        calls=self.s.rpc.call_args_list
+        before=calls[:next(i for i,c in enumerate(calls) if c.args[0]=="thread/queue/add")]
+        self.assertEqual([c.kwargs["itemsView"] for c in before if c.args[0]=="thread/turns/list"],
+                         ["notLoaded","notLoaded"])
+        b.bot.reply.assert_called_once_with("mid","draft")
+
+    def test_writer_acquired_by_desktop_during_direct_reservation(self):
+        # Exercise the real retry loop. Switch before the first sleep or model turn.
+        s=self.s
+        s.reserved={}
+        s.reserve.side_effect=Server.reserve.__get__(s)
+        s.acquire.side_effect=Server.acquire.__get__(s)
+        def race(method,**params):
+            if method=="thread/resume":
+                self.owner.return_value=123
+                raise WriterBusy()
+            return self.rpc(method,**params)
+        s.rpc.side_effect=race
+        self.owner.return_value=None
+        self.b.offer_switch=Mock()
+        self.submit("late writer")
+        self.assertEqual([c.args[0] for c in s.rpc.call_args_list].count("thread/resume"),1)
+        self.b.offer_switch.assert_not_called()
+        self.b.send_card.assert_called_once()
+        self.assertEqual([m["threadId"] for m in self.messages],[self.b.sid()])
+        s.ask.assert_not_called()
+
+    def test_free_or_unidentified_uses_direct_path(self):
+        self.owner.return_value=None
+        self.s.ask.return_value="direct"
+        self.submit("plain")
+        self.s.reserve.assert_called_once()
+        self.s.ask.assert_called_once()
+        self.b.send_card.assert_not_called()
+        self.assertFalse(self.b.flow.read()["desktop"])
+        self.assertFalse(self.messages)
+
+    def test_unidentified_conflict_keeps_wait_and_cancel(self):
+        self.owner.return_value=None
+        self.b.offer_switch=Mock()
+        def blocked(roles,progress,stop):
+            progress("主会话","busy")
+            progress("主会话","busy")
+            raise WriterBusy("主会话")
+        self.s.reserve.side_effect=blocked
+        self.submit("hello")
+        self.b.offer_switch.assert_called_once()
+        self.b.send_card.assert_not_called()
+        self.s.ask.assert_not_called()
+        self.assertFalse(self.b.flow.read()["desktop"])
+        self.assertFalse(self.messages)
+
+    def test_plain_custom_member_keeps_original_duty_and_sid(self):
+        b=self.b
+        sid=str(uuid.uuid4())
+        name="费用专员"
+        key=str(uuid.uuid4())
+        b.agents.current=name
+        b.agents.members[name]=dict(file=key,id=sid,duty="计算报销")
+        Path(str(b.prefix)+"-agent-"+key).write_text(sid)
+        self.submit("核算这笔费用")
+        self.assertEqual([m["threadId"] for m in self.messages],[sid])
+        self.assertIn(name,str(b.send_card.call_args))
+        self.assertIn("计算报销",self.messages[0]["input"][0]["text"])
+        self.s.ask.assert_not_called()
+
+    def test_first_use_does_not_probe_an_unbound_thread(self):
+        self.b.state().unlink()
+        self.s.ask.return_value="direct"
+        self.submit("first")
+        self.owner.assert_not_called()
+        self.s.ask.assert_called_once()
+        self.assertFalse(self.messages)
+
+    def test_direct_team_and_web_do_not_auto_switch(self):
+        self.s.reserve.side_effect=WriterBusy("主会话")
+        self.submit("复核：检查")
+        with self.assertRaises(WriterBusy):
+            self.b.run_model("mid","web",{},web_role="main")
+        self.owner.assert_not_called()
+        self.b.send_card.assert_not_called()
+        self.assertFalse(self.messages)
+
+    def test_plain_declined_stopped_expired_or_failed_card_never_submits(self):
+        b=self.b
+        self.submit("declined",False)
+        self.assertIn("未投递",b.bot.reply.call_args.args[1])
+        def stop(mid,card):
+            b.callback(b.uid,dict(ticket=b.pending["key"],choice="stop"))
+        self.submit("cancel",confirm=stop)
+        self.assertIn("未投递",b.bot.reply.call_args.args[1])
+        def expire(mid,card):
+            b.callback("other",dict(ticket=b.pending["key"],choice="yes"))
+            b.pending["until"]=0
+        self.submit("expired",confirm=expire)
+        self.submit("failed",confirm=RuntimeError("send"))
+        self.assertIsNone(b.pending)
+        self.assertFalse(self.messages)
+        self.s.ask.assert_not_called()
+        self.s.reserve.assert_not_called()
+
+    def test_busy_or_queued_no_card_no_reservation(self):
+        for turns,queue in [([turn(status="inProgress")],[]),([],[{}])]:
+            self.result,self.waiting=turns,queue
+            self.submit("hello")
+            self.b.send_card.assert_not_called()
+            self.assertIn("未追加",self.b.bot.reply.call_args.args[1])
+        self.s.reserve.assert_not_called()
+        self.assertFalse(self.messages)
+
+    def test_active_status_even_without_visible_turn(self):
+        def active(method,**params):
+            data=self.rpc(method,**params)
+            if method=="thread/read":
+                data["thread"]["status"]={"type":"active"}
+            return data
+        self.s.rpc.side_effect=active
+        self.submit("hello")
+        self.b.send_card.assert_not_called()
+        self.assertIn("未追加",self.b.bot.reply.call_args.args[1])
+        self.assertFalse(self.messages)
+
+    def test_plain_owner_changed_before_card_or_on_approval(self):
+        for sequence,count in [([123,456],0),([123,123,456],1)]:
+            self.owner.side_effect=sequence
+            self.submit("hello")
+            self.assertEqual(self.b.send_card.call_count,count)
+        self.assertFalse(self.messages)
+        self.s.ask.assert_not_called()
+
+    def test_recheck_after_approval(self):
+        for change in ("queue","project","binding"):
+            def approve(mid,card):
+                if change=="queue":
+                    self.waiting.append({})
+                elif change=="project":
+                    self.s.rpc.side_effect=lambda method,**params: dict(data=[]) if method=="project/list" else self.rpc(method,**params)
+                else:
+                    self.b.state().write_text(str(uuid.uuid4()))
+                self.b.callback(self.b.uid,dict(ticket=self.b.pending["key"],choice="yes"))
+            self.submit("hello",confirm=approve)
+            self.b.send_card.assert_called_once()
+            self.waiting.clear()
+            self.s.rpc.side_effect=self.rpc
+        self.assertFalse(self.messages)
+        self.s.ask.assert_not_called()
+
+    def test_plain_unsafe_card_text_rejected(self):
+        for question in ("a"*1201,"a\u202eb","a\u202bb"):
+            self.submit(question)
+            self.b.send_card.assert_not_called()
+        self.assertFalse(self.messages)
+        self.s.ask.assert_not_called()
+
+    def test_plain_lost_ack_no_retry_or_direct_fallback(self):
+        def lost(method,**params):
+            reply=self.rpc(method,**params)
+            if method=="thread/queue/add":
+                raise TimeoutError()
+            return reply
+        self.s.rpc.side_effect=lost
+        self.submit("hello")
+        self.assertEqual(len(self.messages),1)
+        self.assertIn("未自动重发",self.b.bot.reply.call_args.args[1])
+        self.s.ask.assert_not_called()
 
     def test_activity_no_writes_or_message_bodies(self):
         for turns,queue,expected in [([turn()],[],"idle"),([turn()],[{}],"queued"),
@@ -207,9 +390,9 @@ class QueueTests(TestCase):
             if not self.messages:
                 return []
             record=self.result[0]
-            if reader.call_count<4:
+            if reader.call_count<3:
                 # A different app server only has the input, then commentary.
-                return [dict(record,items=record["items"][:reader.call_count-1]),turn("unrelated")]
+                return [dict(record,items=record["items"][:reader.call_count]),turn("unrelated")]
             return [record]
         with patch.object(self.queue,"recent",side_effect=snapshots) as reader, \
              patch.object(self.b.stopped,"wait",side_effect=[False,False,False,True]):
